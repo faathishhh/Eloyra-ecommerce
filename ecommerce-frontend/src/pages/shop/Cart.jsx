@@ -1,6 +1,6 @@
 import PageBanner from "../../components/PageBanner";
-
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   ShoppingBag,
@@ -21,9 +21,7 @@ import Navbar from "../../components/Navbar";
 import API from "../../api/axios";
 
 const getList = (response) =>
-  Array.isArray(response.data)
-    ? response.data
-    : response.data?.results || [];
+  Array.isArray(response.data) ? response.data : response.data?.results || [];
 
 const getLoggedInUserId = () => {
   try {
@@ -32,7 +30,7 @@ const getLoggedInUserId = () => {
 
     const payload = token.split(".")[1];
     const decoded = JSON.parse(
-      atob(payload.replace(/-/g, "+").replace(/_/g, "/"))
+      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
     );
 
     return Number(decoded.user_id);
@@ -49,65 +47,55 @@ const getImageUrl = (path) => {
 };
 
 function Cart() {
-  const [cartItems, setCartItems] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const queryClient = useQueryClient();
   const [updatingId, setUpdatingId] = useState(null);
-  const [error, setError] = useState("");
 
-  const fetchCart = async () => {
-    setLoading(true);
-    setError("");
-
-    try {
-      const [
-        cartRes,
-        cartItemsRes,
-        productsRes,
-        variantsRes,
-        imagesRes,
-      ] = await Promise.all([
-        API.get("carts/"),
-        API.get("cart-items/"),
-        API.get("products/"),
-        API.get("product-variants/"),
-        API.get("product-images/"),
-      ]);
+  // FETCH CART DATA
+  const {
+    data: cartItems = [],
+    isPending: loading,
+    isError,
+    error: queryError,
+    refetch: fetchCart,
+    isFetching,
+  } = useQuery({
+    queryKey: ["cart-page"],
+    queryFn: async () => {
+      const [cartRes, cartItemsRes, productsRes, variantsRes, imagesRes] =
+        await Promise.all([
+          API.get("carts/"),
+          API.get("cart-items/"),
+          API.get("products/"),
+          API.get("product-variants/"),
+          API.get("product-images/"),
+        ]);
 
       const carts = getList(cartRes);
       const allItems = getList(cartItemsRes);
       const products = getList(productsRes);
       const variants = getList(variantsRes);
       const images = getList(imagesRes);
-
       const userId = getLoggedInUserId();
 
-      // Select the logged-in user's cart.
       const customerCart =
         carts.find((cart) => Number(cart.user) === userId) ||
-        carts[0];
+        (carts.length === 1 ? carts[0] : null);
 
-      if (!customerCart) {
-        setCartItems([]);
-        return;
-      }
+      if (!customerCart) return [];
 
-      // Only items belonging to this cart.
-      const customerItems = allItems.filter(
-        (item) => Number(item.cart) === Number(customerCart.id)
-      );
-
-      const formattedItems = customerItems
+      return allItems
+        .filter((item) => Number(item.cart) === Number(customerCart.id))
         .map((item) => {
           const variant = variants.find(
-            (v) => Number(v.id) === Number(item.variant)
+            (v) => Number(v.id) === Number(item.variant),
           );
 
           const product = products.find(
-            (p) => Number(p.id) === Number(variant?.product)
+            (p) => Number(p.id) === Number(variant?.product),
           );
 
           const productImage = images.find(
-            (image) => Number(image.product) === Number(product?.id)
+            (image) => Number(image.product) === Number(product?.id),
           );
 
           return {
@@ -118,96 +106,115 @@ function Cart() {
           };
         })
         .filter((item) => item.productDetails);
+    },
+  });
 
-      setCartItems(formattedItems);
-    } catch (err) {
-      console.error("Cart Fetch Error:", err.response?.data || err);
+  const error = isError
+    ? queryError?.response?.data?.detail ||
+      "Unable to load your cart. Please try again."
+    : "";
 
-      setError(
-        err.response?.data?.detail ||
-          "Unable to load your cart. Please try again."
-      );
-    } finally {
-      setLoading(false);
+  // UPDATE QUANTITY
+  const updateQuantityMutation = useMutation({
+    mutationFn: async ({ itemId, quantity }) => {
+      await API.patch(`cart-items/${itemId}/`, { quantity });
+      return { itemId, quantity };
+    },
+
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["cart-page"],
+      });
+
+      window.dispatchEvent(new Event("cartUpdated"));
+    },
+
+    onError: (err) => {
+      console.error("Quantity Update Error:", err.response?.data || err);
+      alert("Unable to update quantity. Please try again.");
+    },
+
+    onSettled: () => setUpdatingId(null),
+  });
+
+  // REMOVE CART ITEM
+  const removeItemMutation = useMutation({
+    mutationFn: async (itemId) => {
+      await API.delete(`cart-items/${itemId}/`);
+      return itemId;
+    },
+
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({
+        queryKey: ["cart-page"],
+      });
+
+      window.dispatchEvent(new Event("cartUpdated"));
+    },
+
+    onError: (err) => {
+      console.error("Remove Cart Item Error:", err.response?.data || err);
+      alert("Unable to remove this product.");
+    },
+
+    onSettled: () => setUpdatingId(null),
+  });
+
+  const updateQuantity = (item, newQuantity) => {
+    if (
+      newQuantity < 1 ||
+      updateQuantityMutation.isPending ||
+      removeItemMutation.isPending
+    ) {
+      return;
     }
-  };
-
-  useEffect(() => {
-    fetchCart();
-  }, []);
-
-  const updateQuantity = async (item, newQuantity) => {
-    if (newQuantity < 1 || updatingId !== null) return;
 
     setUpdatingId(item.id);
 
-    try {
-      await API.patch(`cart-items/${item.id}/`, {
-        quantity: newQuantity,
-      });
-
-      setCartItems((previous) =>
-        previous.map((cartItem) =>
-          Number(cartItem.id) === Number(item.id)
-            ? { ...cartItem, quantity: newQuantity }
-            : cartItem
-        )
-      );
-
-      window.dispatchEvent(new Event("cartUpdated"));
-    } catch (err) {
-      console.error("Quantity Update Error:", err.response?.data || err);
-      alert("Unable to update quantity. Please try again.");
-    } finally {
-      setUpdatingId(null);
-    }
+    updateQuantityMutation.mutate({
+      itemId: item.id,
+      quantity: newQuantity,
+    });
   };
 
-  const removeItem = async (itemId) => {
-    if (updatingId !== null) return;
+  const removeItem = (itemId) => {
+    if (updateQuantityMutation.isPending || removeItemMutation.isPending) {
+      return;
+    }
 
     setUpdatingId(itemId);
-
-    try {
-      await API.delete(`cart-items/${itemId}/`);
-
-      setCartItems((previous) =>
-        previous.filter((item) => Number(item.id) !== Number(itemId))
-      );
-
-      window.dispatchEvent(new Event("cartUpdated"));
-    } catch (err) {
-      console.error("Remove Cart Item Error:", err.response?.data || err);
-      alert("Unable to remove this product.");
-    } finally {
-      setUpdatingId(null);
-    }
+    removeItemMutation.mutate(itemId);
   };
 
+  // PRICE CALCULATIONS
   const subtotal = cartItems.reduce(
     (total, item) =>
       total +
-      Number(item.productDetails?.price || 0) *
-        Number(item.quantity || 0),
-    0
+      Number(item.productDetails?.price || 0) * Number(item.quantity || 0),
+    0,
   );
 
   const totalQuantity = cartItems.reduce(
     (total, item) => total + Number(item.quantity || 0),
-    0
+    0,
   );
 
+  // LOADING SCREEN
   if (loading) {
     return (
       <div className="min-h-screen bg-[#f8faf8]">
-        <Navbar /><PageBanner />
+        <Navbar />
+        <PageBanner />
+
         <div className="flex min-h-[65vh] flex-col items-center justify-center">
           <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#f4efe4]">
             <LoaderCircle size={30} className="animate-spin text-[#1f5c46]" />
           </div>
+
           <h2 className="mt-6 text-lg font-semibold text-[#10261f]">
             Preparing your shopping bag
           </h2>
+
           <p className="mt-2 text-sm text-gray-400">Just a moment...</p>
         </div>
       </div>
@@ -216,8 +223,10 @@ function Cart() {
 
   return (
     <div className="min-h-screen bg-[#f8faf8]">
-      <Navbar /><PageBanner />
+      <Navbar />
+      <PageBanner />
 
+      {/* HERO SECTION */}
       <section className="bg-[#10261f]">
         <div className="mx-auto max-w-7xl px-6 py-12 md:px-12 md:py-16 lg:px-20">
           <p className="text-xs font-semibold uppercase tracking-[0.3em] text-[#b8e3d5]">
@@ -227,8 +236,10 @@ function Cart() {
           <div className="mt-4 flex flex-col justify-between gap-6 sm:flex-row sm:items-end">
             <div>
               <h1 className="font-serif text-4xl text-white md:text-5xl">
-                Your shopping bag<span className="text-[#b8e3d5]">.</span>
+                Your shopping bag
+                <span className="text-[#b8e3d5]">.</span>
               </h1>
+
               <p className="mt-4 text-sm text-white/60">
                 Review your selections and get ready to discover more.
               </p>
@@ -238,10 +249,12 @@ function Cart() {
               <div className="flex h-12 w-12 items-center justify-center rounded-full bg-white/10">
                 <ShoppingBag size={22} />
               </div>
+
               <div>
                 <p className="text-2xl font-semibold text-white">
                   {totalQuantity}
                 </p>
+
                 <p className="text-xs text-white/50">Items in your bag</p>
               </div>
             </div>
@@ -261,16 +274,23 @@ function Cart() {
         </div>
       </section>
 
+      {/* CART CONTENT */}
       <main className="mx-auto max-w-7xl px-6 py-12 md:px-12 lg:px-20">
         {error && (
           <div className="mb-8 flex flex-col gap-3 rounded-2xl border border-red-100 bg-red-50 p-5 sm:flex-row sm:items-center sm:justify-between">
             <p className="text-sm text-red-600">{error}</p>
+
             <button
-              onClick={fetchCart}
-              className="inline-flex items-center gap-2 text-sm font-semibold text-red-700"
+              type="button"
+              onClick={() => fetchCart()}
+              disabled={isFetching}
+              className="inline-flex items-center gap-2 text-sm font-semibold text-red-700 disabled:opacity-50"
             >
-              <RefreshCw size={15} />
-              Try again
+              <RefreshCw
+                size={15}
+                className={isFetching ? "animate-spin" : ""}
+              />
+              {isFetching ? "Loading..." : "Try again"}
             </button>
           </div>
         )}
@@ -315,6 +335,7 @@ function Cart() {
                   <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#1f5c46]">
                     Your selections
                   </p>
+
                   <h2 className="mt-2 text-2xl font-semibold text-[#10261f]">
                     Shopping bag
                   </h2>
@@ -330,6 +351,7 @@ function Cart() {
               </div>
 
               <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-3">
+                {/* CART ITEMS */}
                 <div className="space-y-5 lg:col-span-2">
                   {cartItems.map((item) => (
                     <div
@@ -364,12 +386,14 @@ function Cart() {
                               <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#1f5c46]">
                                 ELYORA COLLECTION
                               </p>
+
                               <h3 className="mt-2 text-lg font-semibold text-[#10261f]">
                                 {item.productDetails.name}
                               </h3>
                             </div>
 
                             <button
+                              type="button"
                               onClick={() => removeItem(item.id)}
                               disabled={updatingId !== null}
                               title="Remove product"
@@ -383,7 +407,9 @@ function Cart() {
                             {[
                               item.variantDetails?.colour,
                               item.variantDetails?.size,
-                            ].filter(Boolean).join(" / ") || "Standard variant"}
+                            ]
+                              .filter(Boolean)
+                              .join(" / ") || "Standard variant"}
                           </p>
 
                           <p className="mt-1 text-xs text-gray-400">
@@ -398,8 +424,12 @@ function Cart() {
 
                               <div className="flex h-10 items-center rounded-lg border border-[#dfe5d6]">
                                 <button
+                                  type="button"
                                   onClick={() =>
-                                    updateQuantity(item, Number(item.quantity) - 1)
+                                    updateQuantity(
+                                      item,
+                                      Number(item.quantity) - 1,
+                                    )
                                   }
                                   disabled={
                                     updatingId !== null ||
@@ -415,8 +445,12 @@ function Cart() {
                                 </span>
 
                                 <button
+                                  type="button"
                                   onClick={() =>
-                                    updateQuantity(item, Number(item.quantity) + 1)
+                                    updateQuantity(
+                                      item,
+                                      Number(item.quantity) + 1,
+                                    )
                                   }
                                   disabled={updatingId !== null}
                                   className="flex h-full w-10 items-center justify-center text-[#10261f] transition hover:bg-[#f4efe4] disabled:opacity-30"
@@ -430,8 +464,10 @@ function Cart() {
                               <p className="text-[10px] font-semibold uppercase tracking-wider text-gray-400">
                                 Item total
                               </p>
+
                               <p className="mt-2 text-xl font-bold text-[#10261f]">
-                                ₹{(
+                                ₹
+                                {(
                                   Number(item.productDetails.price || 0) *
                                   Number(item.quantity)
                                 ).toFixed(2)}
@@ -452,15 +488,18 @@ function Cart() {
                   </Link>
                 </div>
 
+                {/* ORDER SUMMARY */}
                 <aside className="lg:sticky lg:top-28">
                   <div className="overflow-hidden rounded-2xl border border-[#dfe5d6] bg-white shadow-sm">
                     <div className="bg-[#10261f] px-7 py-6">
                       <p className="text-xs font-semibold uppercase tracking-[0.2em] text-[#b8e3d5]">
                         ELYORA
                       </p>
+
                       <h2 className="mt-2 font-serif text-2xl text-white">
                         Order summary
                       </h2>
+
                       <p className="mt-2 text-xs text-white/50">
                         A little closer to your next favourite find.
                       </p>
@@ -469,6 +508,7 @@ function Cart() {
                     <div className="p-7">
                       <div className="flex justify-between text-sm text-gray-500">
                         <span>Items ({totalQuantity})</span>
+
                         <span className="font-medium text-[#10261f]">
                           ₹{subtotal.toFixed(2)}
                         </span>
@@ -476,6 +516,7 @@ function Cart() {
 
                       <div className="mt-5 flex justify-between text-sm text-gray-500">
                         <span>Shipping</span>
+
                         <span className="font-medium text-[#1f5c46]">
                           At checkout
                         </span>
@@ -487,6 +528,7 @@ function Cart() {
                         <span className="font-semibold text-[#10261f]">
                           Estimated total
                         </span>
+
                         <span className="text-2xl font-bold text-[#10261f]">
                           ₹{subtotal.toFixed(2)}
                         </span>
@@ -506,15 +548,26 @@ function Cart() {
 
                       <div className="mt-7 space-y-4 border-t border-gray-100 pt-6">
                         <div className="flex items-center gap-3 text-xs text-gray-500">
-                          <Truck size={18} className="shrink-0 text-[#1f5c46]" />
+                          <Truck
+                            size={18}
+                            className="shrink-0 text-[#1f5c46]"
+                          />
                           Shipping details at checkout
                         </div>
+
                         <div className="flex items-center gap-3 text-xs text-gray-500">
-                          <ShieldCheck size={18} className="shrink-0 text-[#1f5c46]" />
+                          <ShieldCheck
+                            size={18}
+                            className="shrink-0 text-[#1f5c46]"
+                          />
                           Secure checkout experience
                         </div>
+
                         <div className="flex items-center gap-3 text-xs text-gray-500">
-                          <PackageCheck size={18} className="shrink-0 text-[#1f5c46]" />
+                          <PackageCheck
+                            size={18}
+                            className="shrink-0 text-[#1f5c46]"
+                          />
                           Order tracking after purchase
                         </div>
                       </div>

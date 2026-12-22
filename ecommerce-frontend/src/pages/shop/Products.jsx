@@ -1,5 +1,5 @@
 import PageBanner from "../../components/PageBanner";
-
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
@@ -26,6 +26,7 @@ const getList = (response) =>
 const getImageUrl = (path) => {
   if (!path) return "";
   if (path.startsWith("http")) return path;
+
   return `${API.defaults.baseURL}${path.replace(/^\/+/, "")}`;
 };
 
@@ -38,7 +39,7 @@ const getLoggedInUserId = () => {
     const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
 
     const decoded = JSON.parse(
-      atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "="))
+      atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
     );
 
     return Number(decoded.user_id);
@@ -63,18 +64,15 @@ const formatPrice = (price) =>
   });
 
 function Products() {
+  const queryClient = useQueryClient();
   const [searchParams, setSearchParams] = useSearchParams();
 
-  const [products, setProducts] = useState([]);
-  const [images, setImages] = useState([]);
-  const [variants, setVariants] = useState([]);
-  const [inventory, setInventory] = useState([]);
-  const [categories, setCategories] = useState([]);
-
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
+  // ==========================================
+  // LOCAL STATES
+  // ==========================================
 
   const [search, setSearch] = useState(searchParams.get("search") || "");
+
   const [mobileFiltersOpen, setMobileFiltersOpen] = useState(false);
 
   const [selectedCategory, setSelectedCategory] = useState("All");
@@ -83,122 +81,150 @@ function Products() {
   const [maxPrice, setMaxPrice] = useState(0);
   const [inStockOnly, setInStockOnly] = useState(false);
 
-  const [wishlistedIds, setWishlistedIds] = useState([]);
-  const [wishlistLoadingId, setWishlistLoadingId] = useState(null);
-  const [cartLoadingId, setCartLoadingId] = useState(null);
   const [actionMessage, setActionMessage] = useState("");
   const [messageError, setMessageError] = useState(false);
 
   const searchQuery = searchParams.get("search") || "";
 
+  // ==========================================
+  // PRODUCTS QUERY
+  // ==========================================
+
+  const {
+    data: catalogData,
+    isPending: loading,
+    isError,
+  } = useQuery({
+    queryKey: ["products-page"],
+
+    queryFn: async () => {
+      const [
+        productsResponse,
+        imagesResponse,
+        variantsResponse,
+        inventoryResponse,
+        categoriesResponse,
+      ] = await Promise.all([
+        API.get("products/"),
+        API.get("product-images/"),
+        API.get("product-variants/"),
+        API.get("inventory/"),
+        API.get("categories/"),
+      ]);
+
+      return {
+        products: getList(productsResponse),
+        images: getList(imagesResponse),
+        variants: getList(variantsResponse),
+        inventory: getList(inventoryResponse),
+        categories: getList(categoriesResponse),
+      };
+    },
+  });
+
+  const products = catalogData?.products ?? [];
+  const images = catalogData?.images ?? [];
+  const variants = catalogData?.variants ?? [];
+  const inventory = catalogData?.inventory ?? [];
+  const categories = catalogData?.categories ?? [];
+
+  const error = isError ? "Unable to load products. Please try again." : "";
+
+  // ==========================================
+  // SEARCH URL SYNC
+  // ==========================================
+
   useEffect(() => {
     setSearch(searchQuery);
   }, [searchQuery]);
 
-  useEffect(() => {
-    const fetchProducts = async () => {
-      setLoading(true);
-      setError("");
+  const handleSearch = (value) => {
+    setSearch(value);
 
-      try {
-        const [
-          productsResponse,
-          imagesResponse,
-          variantsResponse,
-          inventoryResponse,
-          categoriesResponse,
-        ] = await Promise.all([
-          API.get("products/"),
-          API.get("product-images/"),
-          API.get("product-variants/"),
-          API.get("inventory/"),
-          API.get("categories/"),
-        ]);
+    if (value.trim()) {
+      setSearchParams({ search: value });
+    } else {
+      setSearchParams({});
+    }
+  };
 
-        const productData = getList(productsResponse);
-        const variantData = getList(variantsResponse);
+  // ==========================================
+  // WISHLIST QUERY
+  // ==========================================
 
-        setProducts(productData);
-        setImages(getList(imagesResponse));
-        setVariants(variantData);
-        setInventory(getList(inventoryResponse));
-        setCategories(getList(categoriesResponse));
+  const { data: wishlistedIds = [] } = useQuery({
+    queryKey: ["products-wishlist"],
 
-        const highestPrice = Math.max(
-          0,
-          ...productData.map((item) => Number(item.price || 0))
-        );
+    enabled: !!localStorage.getItem("access"),
 
-        setMaxPrice(highestPrice);
-      } catch (err) {
-        console.error("Products loading error:", err.response?.data || err);
-        setError("Unable to load products. Please try again.");
-      } finally {
-        setLoading(false);
-      }
-    };
+    queryFn: async () => {
+      const [wishlistResponse, itemsResponse] = await Promise.all([
+        API.get("wishlists/"),
+        API.get("wishlist-items/"),
+      ]);
 
-    fetchProducts();
-  }, []);
+      const wishlists = getList(wishlistResponse);
+      const items = getList(itemsResponse);
+      const userId = getLoggedInUserId();
 
-  // Load wishlist
-  useEffect(() => {
-    const fetchWishlist = async () => {
-      if (!localStorage.getItem("access")) return;
+      const wishlist =
+        wishlists.find((item) => Number(item.user) === userId) ||
+        (wishlists.length === 1 ? wishlists[0] : null);
 
-      try {
-        const [wishlistResponse, itemsResponse] = await Promise.all([
-          API.get("wishlists/"),
-          API.get("wishlist-items/"),
-        ]);
+      if (!wishlist) return [];
 
-        const wishlists = getList(wishlistResponse);
-        const items = getList(itemsResponse);
-        const userId = getLoggedInUserId();
+      return [
+        ...new Set(
+          items
+            .filter((item) => Number(item.wishlist) === Number(wishlist.id))
+            .map((item) => Number(item.product)),
+        ),
+      ];
+    },
+  });
 
-        const wishlist =
-          wishlists.find((item) => Number(item.user) === userId) ||
-          (wishlists.length === 1 ? wishlists[0] : null);
-
-        if (!wishlist) return;
-
-        const productIds = items
-          .filter((item) => Number(item.wishlist) === Number(wishlist.id))
-          .map((item) => Number(item.product));
-
-        setWishlistedIds([...new Set(productIds)]);
-      } catch (err) {
-        console.error("Wishlist loading error:", err.response?.data || err);
-      }
-    };
-
-    fetchWishlist();
-  }, []);
+  // ==========================================
+  // DERIVED FILTER DATA
+  // ==========================================
 
   const productCategories = useMemo(
     () => [
       "All",
       ...new Set(categories.map((category) => category.name).filter(Boolean)),
     ],
-    [categories]
+    [categories],
   );
 
   const availableColours = useMemo(
     () =>
-      [...new Set(variants.map((variant) => variant.colour).filter(Boolean))].sort(),
-    [variants]
+      [
+        ...new Set(variants.map((variant) => variant.colour).filter(Boolean)),
+      ].sort(),
+    [variants],
   );
 
   const availableSizes = useMemo(
     () =>
-      [...new Set(variants.map((variant) => variant.size).filter(Boolean))].sort(),
-    [variants]
+      [
+        ...new Set(variants.map((variant) => variant.size).filter(Boolean)),
+      ].sort(),
+    [variants],
   );
 
   const highestPrice = useMemo(
     () => Math.max(0, ...products.map((product) => Number(product.price || 0))),
-    [products]
+    [products],
   );
+
+  useEffect(() => {
+    if (products.length > 0 && maxPrice === 0) {
+      setMaxPrice(highestPrice);
+    }
+  }, [products, highestPrice, maxPrice]);
+
+  // ==========================================
+  // PRODUCT HELPERS
+  // ==========================================
 
   const getProductVariants = (productId) =>
     variants.filter((variant) => Number(variant.product) === Number(productId));
@@ -210,15 +236,15 @@ function Products() {
 
     const records = inventory.filter((item) =>
       productVariants.some(
-        (variant) => Number(variant.id) === Number(item.variant)
-      )
+        (variant) => Number(variant.id) === Number(item.variant),
+      ),
     );
 
     if (!records.length) return null;
 
     return records.reduce(
       (total, item) => total + Number(item.stock_quantity || 0),
-      0
+      0,
     );
   };
 
@@ -234,7 +260,7 @@ function Products() {
 
   const getProductImage = (productId) => {
     const image = images.find(
-      (item) => Number(item.product) === Number(productId)
+      (item) => Number(item.product) === Number(productId),
     );
 
     return image ? getImageUrl(image.image) : "";
@@ -242,15 +268,19 @@ function Products() {
 
   const getProductCategory = (productId) => {
     const product = products.find(
-      (item) => Number(item.id) === Number(productId)
+      (item) => Number(item.id) === Number(productId),
     );
 
     const category = categories.find(
-      (item) => Number(item.id) === Number(product?.category)
+      (item) => Number(item.id) === Number(product?.category),
     );
 
     return category?.name || "Collection";
   };
+
+  // ==========================================
+  // FILTER PRODUCTS
+  // ==========================================
 
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
@@ -259,7 +289,7 @@ function Products() {
         product.description?.toLowerCase().includes(searchQuery.toLowerCase());
 
       const category = categories.find(
-        (item) => Number(item.id) === Number(product.category)
+        (item) => Number(item.id) === Number(product.category),
       );
 
       const matchesCategory =
@@ -269,13 +299,13 @@ function Products() {
       const matchesPrice = productPrice <= maxPrice;
 
       const productVariants = variants.filter(
-        (variant) => Number(variant.product) === Number(product.id)
+        (variant) => Number(variant.product) === Number(product.id),
       );
 
       const matchesColour =
         selectedColours.length === 0 ||
         productVariants.some((variant) =>
-          selectedColours.includes(variant.colour)
+          selectedColours.includes(variant.colour),
         );
 
       const matchesSize =
@@ -283,6 +313,7 @@ function Products() {
         productVariants.some((variant) => selectedSizes.includes(variant.size));
 
       const stock = getProductStock(product.id);
+
       const matchesStock = !inStockOnly || (stock !== null && stock > 0);
 
       return (
@@ -307,26 +338,24 @@ function Products() {
     inventory,
   ]);
 
-  const handleSearch = (value) => {
-    setSearch(value);
-
-    if (value.trim()) {
-      setSearchParams({ search: value });
-    } else {
-      setSearchParams({});
-    }
-  };
+  // ==========================================
+  // MESSAGE HANDLER
+  // ==========================================
 
   const showMessage = (message, isError = false) => {
     setActionMessage(message);
     setMessageError(isError);
   };
 
+  // ==========================================
+  // FILTER HANDLERS
+  // ==========================================
+
   const toggleColour = (colour) => {
     setSelectedColours((previous) =>
       previous.includes(colour)
         ? previous.filter((item) => item !== colour)
-        : [...previous, colour]
+        : [...previous, colour],
     );
   };
 
@@ -334,7 +363,7 @@ function Products() {
     setSelectedSizes((previous) =>
       previous.includes(size)
         ? previous.filter((item) => item !== size)
-        : [...previous, size]
+        : [...previous, size],
     );
   };
 
@@ -353,31 +382,16 @@ function Products() {
     (inStockOnly ? 1 : 0) +
     (maxPrice < highestPrice ? 1 : 0);
 
-  const getWishlist = async () => {
-    const response = await API.get("wishlists/");
-    const wishlists = getList(response);
-    const userId = getLoggedInUserId();
+  // ==========================================
+  // WISHLIST MUTATION
+  // ==========================================
 
-    const existing =
-      wishlists.find((item) => Number(item.user) === userId) ||
-      (wishlists.length === 1 ? wishlists[0] : null);
+  const wishlistMutation = useMutation({
+    mutationFn: async (product) => {
+      if (!localStorage.getItem("access")) {
+        throw new Error("Please log in to save your favourites.");
+      }
 
-    if (existing) return existing;
-
-    const createResponse = await API.post("wishlists/", {});
-    return createResponse.data;
-  };
-
-  const handleWishlist = async (product) => {
-    if (!localStorage.getItem("access")) {
-      showMessage("Please log in to save your favourites.", true);
-      return;
-    }
-
-    setWishlistLoadingId(product.id);
-    showMessage("");
-
-    try {
       const [wishlistResponse, itemsResponse] = await Promise.all([
         API.get("wishlists/"),
         API.get("wishlist-items/"),
@@ -391,47 +405,171 @@ function Products() {
         wishlists.find((item) => Number(item.user) === userId) ||
         (wishlists.length === 1 ? wishlists[0] : null);
 
-      if (!wishlist) wishlist = await getWishlist();
+      if (!wishlist) {
+        const createResponse = await API.post("wishlists/", {});
+        wishlist = createResponse.data;
+      }
 
       const existingItems = items.filter(
         (item) =>
           Number(item.wishlist) === Number(wishlist.id) &&
-          Number(item.product) === Number(product.id)
+          Number(item.product) === Number(product.id),
       );
 
       if (existingItems.length > 0) {
         await Promise.all(
-          existingItems.map((item) => API.delete(`wishlist-items/${item.id}/`))
+          existingItems.map((item) => API.delete(`wishlist-items/${item.id}/`)),
         );
 
-        setWishlistedIds((previous) =>
-          previous.filter((id) => Number(id) !== Number(product.id))
-        );
-
-        showMessage("Removed from your wishlist.");
-      } else {
-        await API.post("wishlist-items/", {
-          wishlist: wishlist.id,
-          product: Number(product.id),
-        });
-
-        setWishlistedIds((previous) => [...previous, Number(product.id)]);
-
-        showMessage("Added to your wishlist!");
+        return {
+          productId: Number(product.id),
+          added: false,
+          message: "Removed from your wishlist.",
+        };
       }
-    } catch (err) {
-      console.error("Wishlist error:", err.response?.data || err);
-      showMessage(
-        err.response?.data?.detail ||
-          "Unable to update wishlist. Please try again.",
-        true
+
+      await API.post("wishlist-items/", {
+        wishlist: wishlist.id,
+        product: Number(product.id),
+      });
+
+      return {
+        productId: Number(product.id),
+        added: true,
+        message: "Added to your wishlist!",
+      };
+    },
+
+    onMutate: async (product) => {
+      await queryClient.cancelQueries({
+        queryKey: ["products-wishlist"],
+      });
+
+      const previousWishlist = queryClient.getQueryData(["products-wishlist"]);
+
+      const productId = Number(product.id);
+      const isCurrentlyWishlisted = previousWishlist?.includes(productId);
+
+      queryClient.setQueryData(["products-wishlist"], (previous = []) =>
+        isCurrentlyWishlisted
+          ? previous.filter((id) => Number(id) !== productId)
+          : [...previous, productId],
       );
-    } finally {
-      setWishlistLoadingId(null);
+
+      return { previousWishlist };
+    },
+
+    onError: (error, product, context) => {
+      if (context?.previousWishlist) {
+        queryClient.setQueryData(
+          ["products-wishlist"],
+          context.previousWishlist,
+        );
+      }
+
+      console.error("Wishlist error:", error.response?.data || error);
+
+      showMessage(
+        error.response?.data?.detail ||
+          error.message ||
+          "Unable to update wishlist. Please try again.",
+        true,
+      );
+    },
+
+    onSuccess: async (result) => {
+      showMessage(result.message);
+
+      await queryClient.invalidateQueries({
+        queryKey: ["products-wishlist"],
+      });
+
+      await queryClient.invalidateQueries({
+        queryKey: ["product-wishlist-status"],
+      });
+    },
+  });
+
+  const handleWishlist = (product) => {
+    if (!localStorage.getItem("access")) {
+      showMessage("Please log in to save your favourites.", true);
+      return;
     }
+
+    showMessage("");
+    wishlistMutation.mutate(product);
   };
 
-  const handleAddToCart = async (product) => {
+  // ==========================================
+  // ADD TO CART MUTATION
+  // ==========================================
+
+  const addToCartMutation = useMutation({
+    mutationFn: async ({ variantId }) => {
+      const cartResponse = await API.get("carts/");
+      const carts = getList(cartResponse);
+
+      let cart = getUserCart(carts);
+
+      if (!cart) {
+        if (carts.length > 0) {
+          throw new Error(
+            "Unable to identify your cart. Please log out and log in again.",
+          );
+        }
+
+        const createResponse = await API.post("carts/", {});
+        cart = createResponse.data;
+      }
+
+      if (!cart?.id) {
+        throw new Error("Your cart could not be identified.");
+      }
+
+      return API.post("cart-items/", {
+        cart: cart.id,
+        variant: variantId,
+        quantity: 1,
+      });
+    },
+
+    onSuccess: async (_, variables) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["cart-page"],
+      });
+
+      await queryClient.invalidateQueries({
+        queryKey: ["checkout-data"],
+      });
+
+      window.dispatchEvent(
+        new CustomEvent("cartUpdated", {
+          detail: { open: true },
+        }),
+      );
+
+      showMessage(`${variables.productName} added to your cart!`);
+    },
+
+    onError: (err) => {
+      console.error("Add to cart error:", err.response?.data || err);
+
+      const apiError = err.response?.data;
+
+      const errorMessage =
+        apiError?.detail ||
+        apiError?.message ||
+        (typeof apiError === "object" && apiError
+          ? Object.values(apiError).flat().join(" ")
+          : null) ||
+        err.message ||
+        "Unable to add this product to your cart.";
+
+      showMessage(errorMessage, true);
+    },
+  });
+
+  const handleAddToCart = (product) => {
     if (!localStorage.getItem("access")) {
       showMessage("Please log in to add products to your cart.", true);
       return;
@@ -444,70 +582,27 @@ function Products() {
       return;
     }
 
-    setCartLoadingId(product.id);
     showMessage("");
 
-    try {
-      const cartResponse = await API.get("carts/");
-      const carts = getList(cartResponse);
-
-      let cart = getUserCart(carts);
-
-      if (!cart) {
-        if (carts.length > 0) {
-          throw new Error(
-            "Unable to identify your cart. Please log out and log in again."
-          );
-        }
-
-        const createResponse = await API.post("carts/", {});
-        cart = createResponse.data;
-      }
-
-      if (!cart?.id) {
-        throw new Error("Your cart could not be identified.");
-      }
-
-      await API.post("cart-items/", {
-        cart: cart.id,
-        variant: selectedVariant.id,
-        quantity: 1,
-      });
-
-      window.dispatchEvent(
-        new CustomEvent("cartUpdated", {
-          detail: { open: true },
-        })
-      );
-
-      showMessage(`${product.name} added to your cart!`);
-    } catch (err) {
-      console.error("Add to cart error:", err.response?.data || err);
-
-      const apiError = err.response?.data;
-
-      const errorMessage =
-        apiError?.detail ||
-        apiError?.message ||
-        (typeof apiError === "object"
-          ? Object.values(apiError).flat().join(" ")
-          : null) ||
-        err.message ||
-        "Unable to add this product to your cart.";
-
-      showMessage(errorMessage, true);
-    } finally {
-      setCartLoadingId(null);
-    }
+    addToCartMutation.mutate({
+      productId: product.id,
+      productName: product.name,
+      variantId: selectedVariant.id,
+    });
   };
 
-  // Filter panel
+  // ==========================================
+  // FILTER PANEL
+  // ==========================================
+
   const FilterPanel = () => (
     <div className="space-y-7">
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2">
           <SlidersHorizontal size={18} className="text-[#1f5c46]" />
+
           <h2 className="text-base font-bold text-[#10261f]">Filters</h2>
+
           {activeFilterCount > 0 && (
             <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-[#1f5c46] px-1 text-[10px] font-bold text-white">
               {activeFilterCount}
@@ -528,6 +623,7 @@ function Products() {
       <div className="h-px bg-[#f4efe4]" />
 
       {/* Categories */}
+
       <div>
         <h3 className="mb-4 text-xs font-bold uppercase tracking-[0.15em] text-[#10261f]">
           Categories
@@ -562,6 +658,7 @@ function Products() {
       <div className="h-px bg-[#f4efe4]" />
 
       {/* Price */}
+
       <div>
         <h3 className="mb-4 text-xs font-bold uppercase tracking-[0.15em] text-[#10261f]">
           Price Range
@@ -569,6 +666,7 @@ function Products() {
 
         <div className="flex items-center justify-between text-xs text-[#71877f]">
           <span>₹0</span>
+
           <span className="font-bold text-[#1f5c46]">
             ₹{formatPrice(maxPrice)}
           </span>
@@ -593,6 +691,7 @@ function Products() {
       <div className="h-px bg-[#f4efe4]" />
 
       {/* Colours */}
+
       <div>
         <h3 className="mb-4 text-xs font-bold uppercase tracking-[0.15em] text-[#10261f]">
           Colour
@@ -611,6 +710,7 @@ function Products() {
                   onChange={() => toggleColour(colour)}
                   className="h-4 w-4 accent-[#1f5c46]"
                 />
+
                 <span className="capitalize">{colour}</span>
               </label>
             ))}
@@ -623,6 +723,7 @@ function Products() {
       <div className="h-px bg-[#f4efe4]" />
 
       {/* Sizes */}
+
       <div>
         <h3 className="mb-4 text-xs font-bold uppercase tracking-[0.15em] text-[#10261f]">
           Size
@@ -653,6 +754,7 @@ function Products() {
       <div className="h-px bg-[#f4efe4]" />
 
       {/* Availability */}
+
       <div>
         <h3 className="mb-4 text-xs font-bold uppercase tracking-[0.15em] text-[#10261f]">
           Availability
@@ -671,6 +773,7 @@ function Products() {
 
       <div className="rounded-2xl bg-[#f4efe4] p-4">
         <p className="text-xs font-bold text-[#10261f]">Discover ELYORA</p>
+
         <p className="mt-2 text-xs leading-5 text-[#71877f]">
           Explore carefully selected products made to complement your everyday.
         </p>
@@ -678,13 +781,19 @@ function Products() {
     </div>
   );
 
+  // ==========================================
+  // MAIN UI
+  // ==========================================
+
   return (
     <>
-      <Navbar /><PageBanner />
+      <Navbar />
+      <PageBanner />
       <CartDrawer />
 
       <main className="min-h-screen bg-[#f4efe4] text-[#10261f]">
         {/* Hero */}
+
         <section className="relative overflow-hidden bg-[#10261f] px-5 py-16 text-white sm:px-8 lg:py-20">
           <div className="absolute -right-20 -top-28 h-80 w-80 rounded-full border border-white/10" />
           <div className="absolute -right-5 -top-12 h-56 w-56 rounded-full border border-white/10" />
@@ -717,7 +826,8 @@ function Products() {
         </section>
 
         <section className="mx-auto max-w-[1500px] px-5 py-9 sm:px-8 lg:py-12">
-          {/* Search and mobile filters */}
+          {/* Search */}
+
           <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative w-full sm:max-w-md">
               <Search
@@ -733,6 +843,8 @@ function Products() {
               />
             </div>
 
+            {/* Mobile filters button */}
+
             <button
               type="button"
               onClick={() => setMobileFiltersOpen(!mobileFiltersOpen)}
@@ -742,16 +854,20 @@ function Products() {
               Filters {activeFilterCount > 0 && `(${activeFilterCount})`}
               <ChevronDown
                 size={16}
-                className={`transition ${mobileFiltersOpen ? "rotate-180" : ""}`}
+                className={`transition ${
+                  mobileFiltersOpen ? "rotate-180" : ""
+                }`}
               />
             </button>
           </div>
 
           {/* Mobile filter panel */}
+
           {mobileFiltersOpen && (
             <div className="mb-8 rounded-2xl border border-[#dfe5d6] bg-white p-5 shadow-sm lg:hidden">
               <div className="mb-5 flex items-center justify-between">
                 <h2 className="font-bold">Refine your selection</h2>
+
                 <button
                   type="button"
                   onClick={() => setMobileFiltersOpen(false)}
@@ -774,7 +890,8 @@ function Products() {
           )}
 
           <div className="grid gap-8 lg:grid-cols-[250px_minmax(0,1fr)] xl:grid-cols-[275px_minmax(0,1fr)]">
-            {/* Desktop Sidebar */}
+            {/* Desktop sidebar */}
+
             <aside className="hidden lg:block">
               <div className="sticky top-6 rounded-2xl border border-[#dfe5d6] bg-white p-6 shadow-[0_8px_35px_rgba(16,46,42,0.035)]">
                 <FilterPanel />
@@ -782,6 +899,7 @@ function Products() {
             </aside>
 
             {/* Product results */}
+
             <div className="min-w-0">
               <div className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b border-[#dfe5d6] pb-5">
                 <div>
@@ -792,7 +910,8 @@ function Products() {
                   </h2>
 
                   <p className="mt-1 text-xs text-[#82958e]">
-                    Showing {filteredProducts.length} of {products.length} products
+                    Showing {filteredProducts.length} of {products.length}{" "}
+                    products
                   </p>
                 </div>
 
@@ -807,6 +926,8 @@ function Products() {
                 )}
               </div>
 
+              {/* Action message */}
+
               {actionMessage && (
                 <div
                   className={`mb-6 rounded-xl border px-5 py-3 text-sm ${
@@ -818,6 +939,8 @@ function Products() {
                   {actionMessage}
                 </div>
               )}
+
+              {/* Loading */}
 
               {loading ? (
                 <div className="flex min-h-64 items-center justify-center">
@@ -836,7 +959,9 @@ function Products() {
                     className="mx-auto mb-4 text-[#91aaa2]"
                     size={38}
                   />
+
                   <h3 className="text-lg font-semibold">No products found</h3>
+
                   <p className="mt-2 text-sm text-[#78918b]">
                     Try changing your filters or search.
                   </p>
@@ -854,14 +979,27 @@ function Products() {
                   {filteredProducts.map((product) => {
                     const image = getProductImage(product.id);
                     const stock = getProductStock(product.id);
+
                     const isWishlisted = wishlistedIds.includes(
-                      Number(product.id)
+                      Number(product.id),
                     );
+
                     const availableVariant = getAvailableVariant(product.id);
+
+                    const isAddingThisProduct =
+                      addToCartMutation.isPending &&
+                      Number(addToCartMutation.variables?.productId) ===
+                        Number(product.id);
+
+                    const isUpdatingThisWishlist =
+                      wishlistMutation.isPending &&
+                      Number(wishlistMutation.variables?.id) ===
+                        Number(product.id);
 
                     return (
                       <article key={product.id} className="group min-w-0">
-                        {/* Uniform product image */}
+                        {/* Product image */}
+
                         <div className="relative overflow-hidden rounded-2xl border border-[#f4efe4] bg-white">
                           <Link
                             to={`/products/${product.id}`}
@@ -889,14 +1027,16 @@ function Products() {
                             </div>
                           </Link>
 
+                          {/* Wishlist */}
+
                           <button
                             type="button"
                             onClick={() => handleWishlist(product)}
-                            disabled={wishlistLoadingId === product.id}
+                            disabled={isUpdatingThisWishlist}
                             aria-label="Toggle wishlist"
                             className="absolute right-4 top-4 flex h-10 w-10 items-center justify-center rounded-full border border-[#f4efe4] bg-white/95 shadow-sm transition hover:scale-105 disabled:opacity-50"
                           >
-                            {wishlistLoadingId === product.id ? (
+                            {isUpdatingThisWishlist ? (
                               <LoaderCircle
                                 size={18}
                                 className="animate-spin"
@@ -913,6 +1053,8 @@ function Products() {
                             )}
                           </button>
 
+                          {/* Stock label */}
+
                           {stock === 0 && (
                             <span className="absolute bottom-4 left-4 rounded-full bg-[#10261f] px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-white">
                               Out of stock
@@ -927,6 +1069,7 @@ function Products() {
                         </div>
 
                         {/* Product information */}
+
                         <div className="px-1 pt-5">
                           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-[#1f5c46]">
                             {getProductCategory(product.id)}
@@ -957,14 +1100,14 @@ function Products() {
                             </span>
                           </div>
 
-                          {/* Actions */}
+                          {/* Product actions */}
+
                           <div className="mt-5 grid grid-cols-[1fr_auto] gap-2">
                             <button
                               type="button"
                               onClick={() => handleAddToCart(product)}
                               disabled={
-                                cartLoadingId === product.id ||
-                                !availableVariant
+                                addToCartMutation.isPending || !availableVariant
                               }
                               className={`flex min-h-11 items-center justify-center gap-2 rounded-full px-3 text-xs font-bold transition ${
                                 !availableVariant
@@ -972,7 +1115,7 @@ function Products() {
                                   : "bg-[#10261f] text-white hover:bg-[#1f5c46]"
                               }`}
                             >
-                              {cartLoadingId === product.id ? (
+                              {isAddingThisProduct ? (
                                 <LoaderCircle
                                   size={16}
                                   className="animate-spin"
@@ -981,7 +1124,7 @@ function Products() {
                                 <ShoppingBag size={16} />
                               )}
 
-                              {cartLoadingId === product.id
+                              {isAddingThisProduct
                                 ? "Adding..."
                                 : availableVariant
                                   ? "Add to Cart"
@@ -991,7 +1134,7 @@ function Products() {
                             <Link
                               to={`/products/${product.id}`}
                               aria-label={`View ${product.name}`}
-                              className="flex h-11 w-11 items-center justify-center rounded-full border border-[#dfe5d6] bg-white text-[#1f5c46] transition hover:border-[#1f5c46] hover:text-[#1f5c46]"
+                              className="flex h-11 w-11 items-center justify-center rounded-full border border-[#dfe5d6] bg-white text-[#1f5c46] transition hover:border-[#1f5c46]"
                             >
                               <ArrowUpRight size={19} />
                             </Link>

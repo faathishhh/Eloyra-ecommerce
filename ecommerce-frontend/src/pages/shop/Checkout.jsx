@@ -1,5 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 import toast from "react-hot-toast";
 import {
   MapPin,
@@ -21,6 +25,25 @@ import {
 import Navbar from "../../components/Navbar";
 import API from "../../api/axios";
 
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
+
+// ADDRESS VALIDATION
+const addressSchema = z.object({
+  full_name: z.string().trim().min(1, "Please enter your full name."),
+  phone: z.string().trim().min(1, "Please enter your phone number."),
+  address_line: z
+    .string()
+    .trim()
+    .min(1, "Please enter your house/street address."),
+  city: z.string().trim().min(1, "Please enter your city."),
+  state: z.string().trim().min(1, "Please enter your state."),
+  pincode: z.string().trim().min(1, "Please enter your PIN code."),
+  country: z.string().trim().min(1, "Please enter your country."),
+});
+
 const emptyAddress = {
   full_name: "",
   phone: "",
@@ -31,9 +54,11 @@ const emptyAddress = {
   country: "India",
 };
 
+// API RESPONSE HELPER
 const getList = (response) =>
   Array.isArray(response.data) ? response.data : response.data?.results || [];
 
+// GET LOGGED-IN USER
 const getLoggedInUserId = () => {
   try {
     const token = localStorage.getItem("access");
@@ -51,6 +76,7 @@ const getLoggedInUserId = () => {
   }
 };
 
+// IMAGE URL HELPER
 const getImageUrl = (path) => {
   if (!path) return "";
   if (path.startsWith("http")) return path;
@@ -58,121 +84,292 @@ const getImageUrl = (path) => {
   return `${API.defaults.baseURL}${path.replace(/^\/+/, "")}`;
 };
 
+// FETCH CHECKOUT DATA
+const fetchCheckoutData = async () => {
+  const [
+    addressRes,
+    cartRes,
+    cartItemsRes,
+    productsRes,
+    variantsRes,
+    imagesRes,
+    couponsRes,
+  ] = await Promise.all([
+    API.get("addresses/"),
+    API.get("carts/"),
+    API.get("cart-items/"),
+    API.get("products/"),
+    API.get("product-variants/"),
+    API.get("product-images/"),
+    API.get("coupons/").catch((error) => {
+      console.error(
+        "Coupons API Error:",
+        error.response?.data || error.message,
+      );
+
+      return { data: [] };
+    }),
+  ]);
+
+  const addresses = getList(addressRes);
+  const carts = getList(cartRes);
+  const allItems = getList(cartItemsRes);
+  const products = getList(productsRes);
+  const variants = getList(variantsRes);
+  const images = getList(imagesRes);
+  const coupons = getList(couponsRes);
+
+  const userId = getLoggedInUserId();
+
+  const customerCart = carts.find((cart) => Number(cart.user) === userId);
+
+  if (!customerCart) {
+    return {
+      addresses,
+      coupons,
+      cartItems: [],
+    };
+  }
+
+  const customerItems = allItems.filter(
+    (item) => Number(item.cart) === Number(customerCart.id),
+  );
+
+  const cartItems = customerItems
+    .map((item) => {
+      const variant = variants.find(
+        (v) => Number(v.id) === Number(item.variant),
+      );
+
+      const product = products.find(
+        (p) => Number(p.id) === Number(variant?.product),
+      );
+
+      const productImage = images.find(
+        (image) => Number(image.product) === Number(product?.id),
+      );
+
+      return {
+        ...item,
+        variantDetails: variant || null,
+        productDetails: product || null,
+        image: productImage?.image || "",
+      };
+    })
+    .filter((item) => item.productDetails);
+
+  return {
+    addresses,
+    coupons,
+    cartItems,
+  };
+};
+
 function Checkout() {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  const [addresses, setAddresses] = useState([]);
+  // LOCAL STATES
   const [selectedAddress, setSelectedAddress] = useState("");
-  const [cartItems, setCartItems] = useState([]);
-  const [coupons, setCoupons] = useState([]);
-
-  const [loading, setLoading] = useState(true);
-  const [savingAddress, setSavingAddress] = useState(false);
   const [showAddressForm, setShowAddressForm] = useState(false);
-  const [addressForm, setAddressForm] = useState(emptyAddress);
-
+  const [paymentMethod, setPaymentMethod] = useState("COD");
   const [couponCode, setCouponCode] = useState("");
   const [appliedCoupon, setAppliedCoupon] = useState(null);
 
-  const [paymentMethod, setPaymentMethod] = useState("COD");
-  const [placingOrder, setPlacingOrder] = useState(false);
+  // REACT HOOK FORM + ZOD
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    formState: { errors },
+  } = useForm({
+    resolver: zodResolver(addressSchema),
+    defaultValues: emptyAddress,
+    mode: "onSubmit",
+  });
 
-  // LOAD CHECKOUT DATA
+  // TANSTACK QUERY
+  const {
+    data: checkoutData,
+    isPending: loading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ["checkout-data"],
+    queryFn: fetchCheckoutData,
+    staleTime: 1000 * 60 * 2,
+  });
+
+  const addresses = checkoutData?.addresses || [];
+  const cartItems = checkoutData?.cartItems || [];
+  const coupons = checkoutData?.coupons || [];
+
+  // AUTO SELECT FIRST ADDRESS
   useEffect(() => {
-    const loadCheckout = async () => {
-      try {
-        setLoading(true);
+    if (addresses.length > 0 && !selectedAddress) {
+      setSelectedAddress(String(addresses[0].id));
+    }
+  }, [addresses, selectedAddress]);
 
-        const [
-          addressRes,
-          cartRes,
-          cartItemsRes,
-          productsRes,
-          variantsRes,
-          imagesRes,
-          couponsRes,
-        ] = await Promise.all([
-          API.get("addresses/"),
-          API.get("carts/"),
-          API.get("cart-items/"),
-          API.get("products/"),
-          API.get("product-variants/"),
-          API.get("product-images/"),
-          API.get("coupons/").catch((error) => {
-            console.error(
-              "Coupons API Error:",
-              error.response?.data || error.message,
-            );
+  // ADD ADDRESS MUTATION
+  const addAddressMutation = useMutation({
+    mutationFn: async (newAddress) => {
+      const response = await API.post("addresses/", newAddress);
+      return response.data;
+    },
 
-            return { data: [] };
-          }),
-        ]);
+    onSuccess: async (newAddress) => {
+      toast.success("Address added successfully.");
 
-        const savedAddresses = getList(addressRes);
+      await queryClient.invalidateQueries({
+        queryKey: ["checkout-data"],
+      });
 
-        setAddresses(savedAddresses);
-
-        if (savedAddresses.length > 0) {
-          setSelectedAddress(String(savedAddresses[0].id));
-        }
-
-        const availableCoupons = getList(couponsRes);
-        setCoupons(availableCoupons);
-
-        const carts = getList(cartRes);
-        const allItems = getList(cartItemsRes);
-        const products = getList(productsRes);
-        const variants = getList(variantsRes);
-        const images = getList(imagesRes);
-
-        const userId = getLoggedInUserId();
-
-        const customerCart = carts.find((cart) => Number(cart.user) === userId);
-
-        if (!customerCart) {
-          setCartItems([]);
-          return;
-        }
-
-        const customerItems = allItems.filter(
-          (item) => Number(item.cart) === Number(customerCart.id),
-        );
-
-        const formattedItems = customerItems
-          .map((item) => {
-            const variant = variants.find(
-              (v) => Number(v.id) === Number(item.variant),
-            );
-
-            const product = products.find(
-              (p) => Number(p.id) === Number(variant?.product),
-            );
-
-            const productImage = images.find(
-              (image) => Number(image.product) === Number(product?.id),
-            );
-
-            return {
-              ...item,
-              variantDetails: variant || null,
-              productDetails: product || null,
-              image: productImage?.image || "",
-            };
-          })
-          .filter((item) => item.productDetails);
-
-        setCartItems(formattedItems);
-      } catch (error) {
-        console.error("Checkout loading error:", error.response?.data || error);
-
-        toast.error("Unable to load checkout details.");
-      } finally {
-        setLoading(false);
+      if (newAddress?.id) {
+        setSelectedAddress(String(newAddress.id));
       }
-    };
 
-    loadCheckout();
-  }, []);
+      reset(emptyAddress);
+      setShowAddressForm(false);
+    },
+
+    onError: (error) => {
+      console.error("Add address error:", error.response?.data || error);
+
+      const data = error.response?.data;
+
+      if (data && typeof data === "object" && !data.detail) {
+        Object.entries(data).forEach(([field, messages]) => {
+          if (field in emptyAddress) {
+            setError(field, {
+              type: "server",
+              message: Array.isArray(messages)
+                ? String(messages[0])
+                : String(messages),
+            });
+          }
+        });
+      }
+
+      const firstError =
+        data && typeof data === "object" ? Object.values(data).flat()[0] : null;
+
+      toast.error(
+        typeof firstError === "string"
+          ? firstError
+          : data?.detail || "Unable to save your address.",
+      );
+    },
+  });
+
+  // PLACE ORDER MUTATION
+  const placeOrderMutation = useMutation({
+    mutationFn: async ({ address, items }) => {
+      const orderResponse = await API.post("orders/", {
+        address_id: Number(address.id),
+      });
+
+      const createdOrder = orderResponse.data;
+
+      if (!createdOrder?.id) {
+        throw new Error("Order was created but its details were not returned.");
+      }
+
+      // CLEAR CART AFTER SUCCESSFUL ORDER CREATION
+      const deleteResults = await Promise.allSettled(
+        items.map((item) => API.delete(`cart-items/${item.id}/`)),
+      );
+
+      const failedDeletes = deleteResults
+        .map((result, index) => ({
+          result,
+          item: items[index],
+        }))
+        .filter(({ result }) => result.status === "rejected");
+
+      const actualFailures = failedDeletes.filter(({ result, item }) => {
+        const error = result.reason;
+        const errorData = error?.response?.data;
+
+        const errorMessage =
+          typeof errorData === "string"
+            ? errorData
+            : JSON.stringify(errorData || "");
+
+        const alreadyDeleted =
+          error?.response?.status === 404 ||
+          errorMessage.includes("DoesNotExist") ||
+          errorMessage.includes("CartItem matching query does not exist");
+
+        if (alreadyDeleted) {
+          console.log(`Cart item ${item.id} was already deleted.`);
+        }
+
+        return !alreadyDeleted;
+      });
+
+      return {
+        createdOrder,
+        actualFailures,
+      };
+    },
+
+    onSuccess: async ({ createdOrder, actualFailures }, variables) => {
+      toast.success("Your order has been placed!");
+
+      if (actualFailures.length > 0) {
+        console.error("Cart clearing failures:", actualFailures);
+
+        toast.error("Order placed, but some cart items could not be cleared.");
+      }
+
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["checkout-data"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["cart-page"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["cart-drawer"],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["navbar-cart-count"],
+        }),
+      ]);
+
+      window.dispatchEvent(new Event("cartUpdated"));
+
+      navigate("/order-confirmation", {
+        replace: true,
+        state: {
+          order: createdOrder,
+          paymentMethod: variables.paymentMethod,
+        },
+      });
+    },
+
+    onError: (error) => {
+      console.error("Order placement error:", error.response?.data || error);
+
+      const data = error.response?.data;
+
+      const firstError =
+        data && typeof data === "object" ? Object.values(data).flat()[0] : null;
+
+      toast.error(
+        typeof firstError === "string"
+          ? firstError
+          : data?.detail || error.message || "Unable to place your order.",
+      );
+    },
+  });
+
+  const savingAddress = addAddressMutation.isPending;
+  const placingOrder = placeOrderMutation.isPending;
 
   // PRICE CALCULATIONS
   const subtotal = useMemo(
@@ -201,49 +398,14 @@ function Checkout() {
     (address) => String(address.id) === String(selectedAddress),
   );
 
-  // ADDRESS FORM
-  const handleAddressChange = (e) => {
-    const { name, value } = e.target;
-
-    setAddressForm((previous) => ({
-      ...previous,
-      [name]: value,
-    }));
+  // ADD ADDRESS
+  const handleAddAddress = (formData) => {
+    addAddressMutation.mutate(formData);
   };
 
-  // ADD NEW ADDRESS
-  const handleAddAddress = async (e) => {
-    e.preventDefault();
-
-    try {
-      setSavingAddress(true);
-
-      const response = await API.post("addresses/", addressForm);
-      const newAddress = response.data;
-
-      setAddresses((previous) => [...previous, newAddress]);
-      setSelectedAddress(String(newAddress.id));
-
-      setAddressForm(emptyAddress);
-      setShowAddressForm(false);
-
-      toast.success("Delivery address added!");
-    } catch (error) {
-      console.error("Address creation error:", error.response?.data || error);
-
-      const data = error.response?.data;
-
-      const firstError =
-        data && typeof data === "object" ? Object.values(data).flat()[0] : null;
-
-      toast.error(
-        typeof firstError === "string"
-          ? firstError
-          : data?.detail || "Unable to add address.",
-      );
-    } finally {
-      setSavingAddress(false);
-    }
+  const handleCloseAddressForm = () => {
+    reset(emptyAddress);
+    setShowAddressForm(false);
   };
 
   // APPLY COUPON
@@ -302,7 +464,7 @@ function Checkout() {
   };
 
   // PLACE ORDER
-  const handlePlaceOrder = async () => {
+  const handlePlaceOrder = () => {
     if (!cartItems.length) {
       toast.error("Your cart is empty.");
       return;
@@ -332,97 +494,11 @@ function Checkout() {
       return;
     }
 
-    try {
-      setPlacingOrder(true);
-
-      // Existing confirmed order API payload.
-      const orderResponse = await API.post("orders/", {
-        address_id: Number(selectedAddressDetails.id),
-      });
-
-      const createdOrder = orderResponse.data;
-
-      if (!createdOrder?.id) {
-        throw new Error("Order was created but its details were not returned.");
-      }
-
-      toast.success("Your order has been placed!");
-
-      // Clear cart items after successful order creation.
-      const deleteResults = await Promise.allSettled(
-        cartItems.map((item) => API.delete(`cart-items/${item.id}/`)),
-      );
-
-      const failedDeletes = deleteResults
-        .map((result, index) => ({
-          result,
-          item: cartItems[index],
-        }))
-        .filter(({ result }) => result.status === "rejected");
-
-      const actualFailures = failedDeletes.filter(({ result, item }) => {
-        const error = result.reason;
-        const errorData = error?.response?.data;
-
-        const errorMessage =
-          typeof errorData === "string"
-            ? errorData
-            : JSON.stringify(errorData || "");
-
-        const alreadyDeleted =
-          error?.response?.status === 404 ||
-          errorMessage.includes("DoesNotExist") ||
-          errorMessage.includes("CartItem matching query does not exist");
-
-        if (alreadyDeleted) {
-          console.log(`Cart item ${item.id} was already deleted.`);
-        }
-
-        return !alreadyDeleted;
-      });
-
-      if (actualFailures.length > 0) {
-        console.error("Cart clearing failures:", actualFailures);
-
-        actualFailures.forEach(({ result, item }) => {
-          console.error("Cart item ID:", item.id);
-
-          console.error(
-            "API error:",
-            result.reason?.response?.data || result.reason?.message,
-          );
-        });
-
-        toast.error("Order placed, but some cart items could not be cleared.");
-      } else {
-        console.log("All cart items are cleared or already deleted.");
-      }
-
-      window.dispatchEvent(new Event("cartUpdated"));
-
-      navigate("/order-confirmation", {
-        replace: true,
-        state: {
-          order: createdOrder,
-          paymentMethod,
-        },
-      });
-    } catch (error) {
-      console.error("Order placement error:", error.response?.data || error);
-
-      const data = error.response?.data;
-
-      const firstError =
-        data && typeof data === "object" ? Object.values(data).flat()[0] : null;
-
-      toast.error(
-        typeof firstError === "string"
-          ? firstError
-          : data?.detail || error.message || "Unable to place your order.",
-      );
-    } finally {
-      setPlacingOrder(false);
-    }
+    placeOrderMutation.mutate({
+      address: selectedAddressDetails,
+      items: cartItems,
+      paymentMethod,
+    });
   };
 
   // LOADING SCREEN
@@ -437,6 +513,39 @@ function Checkout() {
           <p className="mt-4 text-sm text-gray-500">
             Preparing your checkout...
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  // ERROR SCREEN
+  if (isError) {
+    return (
+      <div className="min-h-screen bg-[#f8faf8]">
+        <Navbar />
+
+        <div className="flex min-h-[65vh] flex-col items-center justify-center px-6 text-center">
+          <ShoppingBag size={38} className="text-[#1f5c46]" />
+
+          <h2 className="mt-5 font-serif text-3xl text-[#10261f]">
+            Unable to load checkout
+          </h2>
+
+          <p className="mt-3 max-w-md text-sm text-gray-500">
+            {error?.response?.data?.detail ||
+              error?.message ||
+              "Please check your connection and try again."}
+          </p>
+
+          <Button
+            type="button"
+            onClick={() => refetch()}
+            disabled={isFetching}
+            className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#10261f] px-7 py-3 text-sm font-semibold text-white hover:bg-[#1f5c46] disabled:opacity-60"
+          >
+            {isFetching && <LoaderCircle size={16} className="animate-spin" />}
+            Try again
+          </Button>
         </div>
       </div>
     );
@@ -593,19 +702,28 @@ function Checkout() {
                   </div>
                 )}
 
-                <button
+                <Button
                   type="button"
-                  onClick={() => setShowAddressForm((previous) => !previous)}
+                  variant="outline"
+                  onClick={() => {
+                    if (showAddressForm) {
+                      handleCloseAddressForm();
+                    } else {
+                      reset(emptyAddress);
+                      setShowAddressForm(true);
+                    }
+                  }}
                   className="mt-5 inline-flex items-center gap-2 rounded-full border border-[#1f5c46] px-5 py-3 text-sm font-semibold text-[#1f5c46] transition hover:bg-[#f4efe4]"
                 >
                   {showAddressForm ? <X size={16} /> : <Plus size={16} />}
 
                   {showAddressForm ? "Close form" : "Add new address"}
-                </button>
+                </Button>
 
+                {/* ADD ADDRESS FORM */}
                 {showAddressForm && (
                   <form
-                    onSubmit={handleAddAddress}
+                    onSubmit={handleSubmit(handleAddAddress)}
                     className="mt-6 border-t border-gray-100 pt-6"
                   >
                     <h3 className="mb-4 font-bold text-[#10261f]">
@@ -621,38 +739,54 @@ function Checkout() {
                         ["pincode", "PIN code"],
                         ["country", "Country"],
                       ].map(([name, label]) => (
-                        <div key={name}>
-                          <label className="mb-2 block text-sm font-medium text-[#10261f]">
+                        <div key={name} className="space-y-2">
+                          <Label
+                            htmlFor={`address-${name}`}
+                            className="text-sm font-medium text-[#10261f]"
+                          >
                             {label}
-                          </label>
+                          </Label>
 
-                          <input
-                            name={name}
-                            value={addressForm[name]}
-                            onChange={handleAddressChange}
-                            required
-                            className="w-full rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-[#1f5c46]"
+                          <Input
+                            id={`address-${name}`}
+                            {...register(name)}
+                            aria-invalid={!!errors[name]}
+                            className="h-12 rounded-xl border-gray-200 px-4 text-sm focus-visible:ring-[#1f5c46]"
                           />
+
+                          {errors[name] && (
+                            <p className="text-xs text-red-600">
+                              {errors[name].message}
+                            </p>
+                          )}
                         </div>
                       ))}
 
-                      <div className="sm:col-span-2">
-                        <label className="mb-2 block text-sm font-medium text-[#10261f]">
+                      <div className="space-y-2 sm:col-span-2">
+                        <Label
+                          htmlFor="address-address_line"
+                          className="text-sm font-medium text-[#10261f]"
+                        >
                           House / Street address
-                        </label>
+                        </Label>
 
-                        <textarea
-                          name="address_line"
-                          value={addressForm.address_line}
-                          onChange={handleAddressChange}
+                        <Textarea
+                          id="address-address_line"
+                          {...register("address_line")}
                           rows={3}
-                          required
-                          className="w-full resize-none rounded-xl border border-gray-200 px-4 py-3 text-sm outline-none focus:border-[#1f5c46]"
+                          aria-invalid={!!errors.address_line}
+                          className="min-h-24 resize-none rounded-xl border-gray-200 px-4 py-3 text-sm focus-visible:ring-[#1f5c46]"
                         />
+
+                        {errors.address_line && (
+                          <p className="text-xs text-red-600">
+                            {errors.address_line.message}
+                          </p>
+                        )}
                       </div>
                     </div>
 
-                    <button
+                    <Button
                       type="submit"
                       disabled={savingAddress}
                       className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#10261f] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1f5c46] disabled:opacity-60"
@@ -662,7 +796,7 @@ function Checkout() {
                       )}
 
                       {savingAddress ? "Saving..." : "Save address"}
-                    </button>
+                    </Button>
                   </form>
                 )}
               </section>
@@ -782,32 +916,33 @@ function Checkout() {
                 </div>
 
                 <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-                  <input
+                  <Input
                     value={couponCode}
                     onChange={(e) =>
                       setCouponCode(e.target.value.toUpperCase())
                     }
                     disabled={!!appliedCoupon}
                     placeholder="Enter coupon code"
-                    className="min-w-0 flex-1 rounded-xl border border-gray-200 px-4 py-3 text-sm uppercase outline-none focus:border-[#1f5c46] disabled:bg-gray-100"
+                    className="h-12 min-w-0 flex-1 rounded-xl border-gray-200 px-4 text-sm uppercase focus-visible:ring-[#1f5c46] disabled:bg-gray-100"
                   />
 
                   {appliedCoupon ? (
-                    <button
+                    <Button
                       type="button"
+                      variant="outline"
                       onClick={handleRemoveCoupon}
-                      className="rounded-xl border border-red-200 px-6 py-3 text-sm font-semibold text-red-600 hover:bg-red-50"
+                      className="rounded-xl border-red-200 px-6 py-3 text-sm font-semibold text-red-600 hover:bg-red-50 hover:text-red-700"
                     >
                       Remove
-                    </button>
+                    </Button>
                   ) : (
-                    <button
+                    <Button
                       type="button"
                       onClick={handleApplyCoupon}
                       className="rounded-xl bg-[#10261f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46]"
                     >
                       Apply coupon
-                    </button>
+                    </Button>
                   )}
                 </div>
 
@@ -837,14 +972,15 @@ function Checkout() {
                             new Date(coupon.expiry_date).getTime() > Date.now(),
                         )
                         .map((coupon) => (
-                          <button
+                          <Button
                             key={coupon.id}
                             type="button"
+                            variant="outline"
                             onClick={() => setCouponCode(coupon.code)}
-                            className="rounded-lg border border-dashed border-[#1f5c46] px-3 py-2 text-xs font-semibold text-[#1f5c46] hover:bg-[#f4efe4]"
+                            className="h-auto rounded-lg border-dashed border-[#1f5c46] px-3 py-2 text-xs font-semibold text-[#1f5c46] hover:bg-[#f4efe4]"
                           >
                             {coupon.code} · {coupon.discount_percentage}% OFF
-                          </button>
+                          </Button>
                         ))}
                     </div>
                   </div>
@@ -992,7 +1128,7 @@ function Checkout() {
                     </p>
                   </div>
 
-                  <button
+                  <Button
                     type="button"
                     onClick={handlePlaceOrder}
                     disabled={
@@ -1011,7 +1147,7 @@ function Checkout() {
                         <ArrowRight size={17} />
                       </>
                     )}
-                  </button>
+                  </Button>
 
                   <div className="mt-6 space-y-4 border-t border-gray-100 pt-6">
                     <div className="flex items-center gap-3 text-xs text-gray-500">

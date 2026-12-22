@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useMutation } from "@tanstack/react-query";
 import { Eye, EyeOff, Mail, Lock, ArrowRight } from "lucide-react";
 
 import AuthLayout from "../../components/AuthLayout";
@@ -8,7 +9,7 @@ import API from "../../api/axios";
 
 function Login() {
   const navigate = useNavigate();
-  const { login, loading } = useAuth();
+  const { login } = useAuth();
 
   const [formData, setFormData] = useState({
     email: "",
@@ -18,40 +19,40 @@ function Login() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
 
-  const handleChange = (e) => {
-    setFormData({
-      ...formData,
-      [e.target.name]: e.target.value,
-    });
-  };
-
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-    setError("");
-
-    try {
+  // TanStack Query login mutation
+  const loginMutation = useMutation({
+    mutationFn: async ({ email, password }) => {
       // Step 1: Authenticate user
-      await login(formData.email, formData.password);
+      await login(email, password);
 
+      // Step 2: Check admin access
       try {
-        // Step 2: Check admin access
         await API.get("dashboard/");
+        return { isAdmin: true };
+      } catch (adminError) {
+        if (adminError.response?.status === 403) {
+          return { isAdmin: false };
+        }
 
+        throw adminError;
+      }
+    },
+
+    onSuccess: ({ isAdmin }) => {
+      if (isAdmin) {
         // Step 3: Trigger ELYORA loading animation
         window.dispatchEvent(new Event("showElyoraLoader"));
 
         // Step 4: Navigate to admin dashboard
         navigate("/admin", { replace: true });
-      } catch (adminError) {
-        if (adminError.response?.status === 403) {
-          // Normal customer
-          navigate("/", { replace: true });
-        } else {
-          throw adminError;
-        }
+      } else {
+        // Normal customer
+        navigate("/", { replace: true });
       }
-    } catch (error) {
-      console.error("Login error:", error.response?.data);
+    },
+
+    onError: (error) => {
+      console.error("Login error:", error.response?.data || error);
 
       const data = error.response?.data;
 
@@ -62,7 +63,23 @@ function Login() {
           error.message ||
           "Invalid email or password.",
       );
-    }
+    },
+  });
+
+  const loading = loginMutation.isPending;
+
+  const handleChange = (e) => {
+    setFormData({
+      ...formData,
+      [e.target.name]: e.target.value,
+    });
+  };
+
+  const handleSubmit = (e) => {
+    e.preventDefault();
+    setError("");
+
+    loginMutation.mutate(formData);
   };
 
   return (

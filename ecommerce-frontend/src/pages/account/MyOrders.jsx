@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
 import {
@@ -19,8 +20,17 @@ import {
 import Navbar from "../../components/Navbar";
 import API from "../../api/axios";
 
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Badge } from "@/components/ui/badge";
+
 const getList = (response) =>
   Array.isArray(response.data) ? response.data : response.data?.results || [];
+
+const fetchOrders = async () => {
+  const response = await API.get("orders/");
+  return getList(response);
+};
 
 const formatDate = (date) => {
   if (!date) return "Date unavailable";
@@ -36,7 +46,6 @@ const formatPrice = (amount) => Number(amount || 0).toFixed(2);
 
 const getImageUrl = (image) => {
   if (!image) return null;
-
   if (image.startsWith("http")) return image;
 
   const baseURL = API.defaults.baseURL;
@@ -45,45 +54,47 @@ const getImageUrl = (image) => {
 };
 
 function MyOrders() {
-  const [orders, setOrders] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    data: orders = [],
+    isPending: loading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ["my-orders"],
+    queryFn: fetchOrders,
+    staleTime: 1000 * 60 * 2,
+  });
 
   useEffect(() => {
-    const fetchOrders = async () => {
-      try {
-        const response = await API.get("orders/");
-        setOrders(getList(response));
-      } catch (error) {
-        console.error("Orders error:", error.response?.data || error);
-        toast.error("Unable to load your orders.");
-      } finally {
-        setLoading(false);
-      }
-    };
+    if (isError) {
+      console.error("Orders error:", error?.response?.data || error?.message);
 
-    fetchOrders();
-  }, []);
+      toast.error("Unable to load your orders.");
+    }
+  }, [isError, error]);
 
   const getStatusStyle = (status) => {
     const value = String(status || "").toLowerCase();
 
     if (value === "delivered") {
-      return "bg-green-50 text-green-700";
+      return "bg-green-50 text-green-700 border-green-100";
     }
 
     if (value === "cancelled") {
-      return "bg-red-50 text-red-600";
+      return "bg-red-50 text-red-600 border-red-100";
     }
 
     if (value === "shipped") {
-      return "bg-blue-50 text-blue-700";
+      return "bg-blue-50 text-blue-700 border-blue-100";
     }
 
     if (value === "pending") {
-      return "bg-amber-50 text-amber-700";
+      return "bg-amber-50 text-amber-700 border-amber-100";
     }
 
-    return "bg-gray-100 text-gray-600";
+    return "bg-gray-100 text-gray-600 border-gray-200";
   };
 
   const getPaymentLabel = (method) => {
@@ -97,7 +108,7 @@ function MyOrders() {
     <div className="min-h-screen bg-[#f8faf8]">
       <Navbar />
 
-      {/* Hero */}
+      {/* HERO */}
       <section className="bg-[#10261f]">
         <div className="mx-auto max-w-7xl px-6 py-12 md:px-12 lg:px-20">
           <p className="text-xs font-semibold uppercase tracking-[0.3em] text-[#b8e3d5]">
@@ -116,7 +127,7 @@ function MyOrders() {
       </section>
 
       <main className="mx-auto max-w-7xl px-6 py-12 md:px-12 lg:px-20">
-        {/* Heading */}
+        {/* HEADING */}
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
             <h2 className="text-2xl font-bold text-[#10261f]">Order history</h2>
@@ -126,45 +137,77 @@ function MyOrders() {
             </p>
           </div>
 
-          <Link
-            to="/products"
-            className="inline-flex items-center gap-2 rounded-full bg-[#10261f] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46]"
+          <Button
+            asChild
+            className="rounded-full bg-[#10261f] px-5 py-6 text-white hover:bg-[#1f5c46]"
           >
-            <ShoppingBag size={17} />
-            Shop now
-          </Link>
+            <Link to="/products">
+              <ShoppingBag size={17} />
+              Shop now
+            </Link>
+          </Button>
         </div>
 
-        {/* Loading */}
+        {/* LOADING */}
         {loading ? (
           <div className="flex min-h-[40vh] flex-col items-center justify-center">
             <LoaderCircle size={35} className="animate-spin text-[#1f5c46]" />
 
             <p className="mt-4 text-sm text-gray-500">Loading your orders...</p>
           </div>
+        ) : isError ? (
+          /* ERROR */
+          <Card className="rounded-3xl border-[#dfe5d6] bg-white py-16 text-center shadow-none">
+            <CardContent>
+              <Package size={45} className="mx-auto text-[#1f5c46]" />
+
+              <h2 className="mt-5 font-serif text-3xl text-[#10261f]">
+                Unable to load orders
+              </h2>
+
+              <p className="mt-3 text-sm text-gray-500">
+                Something went wrong. Please try again.
+              </p>
+
+              <Button
+                onClick={() => refetch()}
+                disabled={isFetching}
+                className="mt-7 rounded-full bg-[#10261f] px-7 text-white hover:bg-[#1f5c46]"
+              >
+                {isFetching ? (
+                  <LoaderCircle className="animate-spin" size={17} />
+                ) : null}
+                {isFetching ? "Loading..." : "Try again"}
+              </Button>
+            </CardContent>
+          </Card>
         ) : orders.length === 0 ? (
-          /* Empty State */
-          <div className="rounded-3xl border border-[#dfe5d6] bg-white px-6 py-16 text-center">
-            <Package size={45} className="mx-auto text-[#1f5c46]" />
+          /* EMPTY */
+          <Card className="rounded-3xl border-[#dfe5d6] bg-white py-16 text-center shadow-none">
+            <CardContent>
+              <Package size={45} className="mx-auto text-[#1f5c46]" />
 
-            <h2 className="mt-5 font-serif text-3xl text-[#10261f]">
-              No orders yet
-            </h2>
+              <h2 className="mt-5 font-serif text-3xl text-[#10261f]">
+                No orders yet
+              </h2>
 
-            <p className="mt-3 text-sm text-gray-500">
-              Your purchases will appear here once you place an order.
-            </p>
+              <p className="mt-3 text-sm text-gray-500">
+                Your purchases will appear here once you place an order.
+              </p>
 
-            <Link
-              to="/products"
-              className="mt-7 inline-flex items-center gap-2 rounded-full bg-[#10261f] px-7 py-3 text-sm font-semibold text-white hover:bg-[#1f5c46]"
-            >
-              Explore products
-              <ArrowRight size={17} />
-            </Link>
-          </div>
+              <Button
+                asChild
+                className="mt-7 rounded-full bg-[#10261f] px-7 text-white hover:bg-[#1f5c46]"
+              >
+                <Link to="/products">
+                  Explore products
+                  <ArrowRight size={17} />
+                </Link>
+              </Button>
+            </CardContent>
+          </Card>
         ) : (
-          /* Orders */
+          /* ORDERS */
           <div className="space-y-6">
             {orders.map((order) => {
               const items = order.order_items || [];
@@ -181,19 +224,19 @@ function MyOrders() {
               const hasAddress =
                 addressParts.length > 0 || address.full_name || address.phone;
 
-              // Only display payment details supplied by the API.
               const payment = order.payment || null;
+
               const paymentMethod =
                 payment?.payment_method || order.payment_method || null;
 
               const paymentStatus = payment?.payment_status || null;
 
               return (
-                <article
+                <Card
                   key={order.id}
-                  className="overflow-hidden rounded-2xl border border-[#dfe5d6] bg-white shadow-sm"
+                  className="overflow-hidden rounded-2xl border-[#dfe5d6] bg-white py-0 shadow-sm"
                 >
-                  {/* Order Header */}
+                  {/* ORDER HEADER */}
                   <div className="flex flex-wrap items-center justify-between gap-4 border-b border-gray-100 p-5 sm:p-6">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wider text-gray-400">
@@ -205,123 +248,120 @@ function MyOrders() {
                       </h3>
                     </div>
 
-                    <span
-                      className={`rounded-full px-4 py-2 text-xs font-bold capitalize ${getStatusStyle(order.status)}`}
+                    <Badge
+                      className={`rounded-full border px-4 py-2 text-xs font-bold capitalize shadow-none ${getStatusStyle(order.status)}`}
                     >
                       {order.status || "Pending"}
-                    </span>
+                    </Badge>
                   </div>
 
-                  {/* Order Summary */}
-                  <div className="grid gap-5 border-b border-gray-100 p-5 sm:grid-cols-2 sm:p-6">
-                    <div className="flex items-center gap-3">
-                      <CalendarDays size={20} className="text-[#1f5c46]" />
+                  <CardContent className="p-5 sm:p-6">
+                    {/* ORDER SUMMARY */}
+                    <div className="grid gap-5 border-b border-gray-100 pb-6 sm:grid-cols-2">
+                      <div className="flex items-center gap-3">
+                        <CalendarDays size={20} className="text-[#1f5c46]" />
 
-                      <div>
-                        <p className="text-xs text-gray-400">Order date</p>
+                        <div>
+                          <p className="text-xs text-gray-400">Order date</p>
 
-                        <p className="mt-1 text-sm font-semibold text-[#10261f]">
-                          {formatDate(order.order_date)}
-                        </p>
+                          <p className="mt-1 text-sm font-semibold text-[#10261f]">
+                            {formatDate(order.order_date)}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3">
+                        <Receipt size={20} className="text-[#1f5c46]" />
+
+                        <div>
+                          <p className="text-xs text-gray-400">Total amount</p>
+
+                          <p className="mt-1 text-sm font-bold text-[#10261f]">
+                            ₹{formatPrice(order.total_amount)}
+                          </p>
+                        </div>
                       </div>
                     </div>
 
-                    <div className="flex items-center gap-3">
-                      <Receipt size={20} className="text-[#1f5c46]" />
+                    {/* PRODUCTS */}
+                    <div className="pt-6">
+                      <h4 className="mb-5 flex items-center gap-2 text-sm font-bold text-[#10261f]">
+                        <PackageCheck size={18} className="text-[#1f5c46]" />
+                        Purchased products
+                      </h4>
 
-                      <div>
-                        <p className="text-xs text-gray-400">Total amount</p>
-
-                        <p className="mt-1 text-sm font-bold text-[#10261f]">
-                          ₹{formatPrice(order.total_amount)}
-                        </p>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Purchased Products */}
-                  <div className="p-5 sm:p-6">
-                    <h4 className="mb-5 flex items-center gap-2 text-sm font-bold text-[#10261f]">
-                      <PackageCheck size={18} className="text-[#1f5c46]" />
-                      Purchased products
-                    </h4>
-
-                    {items.length > 0 ? (
-                      <div className="space-y-4">
-                        {items.map((item) => (
-                          <div
-                            key={item.id}
-                            className="flex flex-wrap items-center gap-4 rounded-xl bg-[#f7faf7] p-4"
-                          >
-                            {/* Product Image */}
-                            <div className="h-24 w-20 shrink-0 overflow-hidden rounded-lg bg-[#f4efe4]">
-                              {item.product_image ? (
-                                <img
-                                  src={getImageUrl(item.product_image)}
-                                  alt={item.product_name || "Product"}
-                                  className="h-full w-full object-cover"
-                                  onError={(e) => {
-                                    e.currentTarget.style.display = "none";
-                                  }}
-                                />
-                              ) : (
-                                <div className="flex h-full items-center justify-center">
+                      {items.length > 0 ? (
+                        <div className="space-y-4">
+                          {items.map((item) => (
+                            <div
+                              key={item.id}
+                              className="flex flex-wrap items-center gap-4 rounded-xl bg-[#f7faf7] p-4"
+                            >
+                              <div className="flex h-24 w-20 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-[#f4efe4]">
+                                {item.product_image ? (
+                                  <img
+                                    src={getImageUrl(item.product_image)}
+                                    alt={item.product_name || "Product"}
+                                    className="h-full w-full object-cover"
+                                    onError={(e) => {
+                                      e.currentTarget.style.display = "none";
+                                    }}
+                                  />
+                                ) : (
                                   <ShoppingBag
                                     size={25}
                                     className="text-[#1f5c46]"
                                   />
-                                </div>
-                              )}
-                            </div>
-
-                            {/* Product Details */}
-                            <div className="min-w-0 flex-1">
-                              <p className="font-semibold text-[#10261f]">
-                                {item.product_name || "Product"}
-                              </p>
-
-                              <p className="mt-1 text-xs text-gray-500">
-                                {[item.colour, item.size]
-                                  .filter(Boolean)
-                                  .join(" / ") || "Standard"}
-                              </p>
-
-                              {item.sku && (
-                                <p className="mt-1 text-xs text-gray-400">
-                                  SKU: {item.sku}
-                                </p>
-                              )}
-
-                              <p className="mt-1 text-xs text-gray-500">
-                                Quantity: {item.quantity || 0}
-                              </p>
-                            </div>
-
-                            {/* Price */}
-                            <div className="text-right">
-                              <p className="text-xs text-gray-400">
-                                Item total
-                              </p>
-
-                              <p className="mt-1 font-bold text-[#10261f]">
-                                ₹
-                                {formatPrice(
-                                  item.line_total ??
-                                    Number(item.price || 0) *
-                                      Number(item.quantity || 0),
                                 )}
-                              </p>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="text-sm text-gray-500">
-                        No item details available.
-                      </p>
-                    )}
+                              </div>
 
-                    {/* Payment Details */}
+                              <div className="min-w-0 flex-1">
+                                <p className="font-semibold text-[#10261f]">
+                                  {item.product_name || "Product"}
+                                </p>
+
+                                <p className="mt-1 text-xs text-gray-500">
+                                  {[item.colour, item.size]
+                                    .filter(Boolean)
+                                    .join(" / ") || "Standard"}
+                                </p>
+
+                                {item.sku && (
+                                  <p className="mt-1 text-xs text-gray-400">
+                                    SKU: {item.sku}
+                                  </p>
+                                )}
+
+                                <p className="mt-1 text-xs text-gray-500">
+                                  Quantity: {item.quantity || 0}
+                                </p>
+                              </div>
+
+                              <div className="text-right">
+                                <p className="text-xs text-gray-400">
+                                  Item total
+                                </p>
+
+                                <p className="mt-1 font-bold text-[#10261f]">
+                                  ₹
+                                  {formatPrice(
+                                    item.line_total ??
+                                      Number(item.price || 0) *
+                                        Number(item.quantity || 0),
+                                  )}
+                                </p>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="text-sm text-gray-500">
+                          No item details available.
+                        </p>
+                      )}
+                    </div>
+
+                    {/* PAYMENT DETAILS */}
                     <div className="mt-6 rounded-xl border border-[#dfe5d6] p-4">
                       <h4 className="flex items-center gap-2 text-sm font-bold text-[#10261f]">
                         <Wallet size={17} className="text-[#1f5c46]" />
@@ -361,7 +401,7 @@ function MyOrders() {
                       )}
                     </div>
 
-                    {/* Delivery Address */}
+                    {/* DELIVERY ADDRESS */}
                     <div className="mt-6 rounded-xl border border-[#dfe5d6] p-4">
                       <h4 className="flex items-center gap-2 text-sm font-bold text-[#10261f]">
                         <MapPin size={17} className="text-[#1f5c46]" />
@@ -392,19 +432,21 @@ function MyOrders() {
                       )}
                     </div>
 
-                    {/* View Details */}
+                    {/* VIEW DETAILS */}
                     <div className="mt-6 flex justify-end">
-                      <Link
-                        to={`/my-orders/${order.id}`}
-                        className="inline-flex items-center gap-2 rounded-full bg-[#10261f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46]"
+                      <Button
+                        asChild
+                        className="rounded-full bg-[#10261f] px-6 text-white hover:bg-[#1f5c46]"
                       >
-                        <Eye size={17} />
-                        View Order Details
-                        <ArrowRight size={16} />
-                      </Link>
+                        <Link to={`/my-orders/${order.id}`}>
+                          <Eye size={17} />
+                          View Order Details
+                          <ArrowRight size={16} />
+                        </Link>
+                      </Button>
                     </div>
-                  </div>
-                </article>
+                  </CardContent>
+                </Card>
               );
             })}
           </div>

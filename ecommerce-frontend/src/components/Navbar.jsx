@@ -1,5 +1,6 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect } from "react";
 import { Link, NavLink, useNavigate, useLocation } from "react-router-dom";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 
 import {
   ShoppingBag,
@@ -16,25 +17,106 @@ import {
 import { useAuth } from "../context/AuthContext";
 import API from "../api/axios";
 
+function getLoggedInUserId() {
+  try {
+    const token = localStorage.getItem("access");
+    if (!token) return null;
+
+    const payload = token.split(".")[1];
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+
+    const decoded = JSON.parse(
+      atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
+    );
+
+    return Number(decoded.user_id);
+  } catch {
+    return null;
+  }
+}
+
+async function fetchCartCount() {
+  const userId = getLoggedInUserId();
+
+  if (!userId) return 0;
+
+  const [cartResponse, itemsResponse] = await Promise.all([
+    API.get("carts/"),
+    API.get("cart-items/"),
+  ]);
+
+  const carts = Array.isArray(cartResponse.data)
+    ? cartResponse.data
+    : cartResponse.data.results || [];
+
+  const items = Array.isArray(itemsResponse.data)
+    ? itemsResponse.data
+    : itemsResponse.data.results || [];
+
+  const currentCart = carts.find((cart) => Number(cart.user) === userId);
+
+  if (!currentCart) return 0;
+
+  return items
+    .filter((item) => Number(item.cart) === Number(currentCart.id))
+    .reduce((sum, item) => sum + Number(item.quantity || 0), 0);
+}
+
 function Navbar() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchTerm, setSearchTerm] = useState("");
-  const [cartCount, setCartCount] = useState(0);
+  const [scrolled, setScrolled] = useState(false);
 
   const navigate = useNavigate();
   const location = useLocation();
+  const queryClient = useQueryClient();
 
   const { isAuthenticated, logout } = useAuth();
 
+  // TanStack Query: Navbar cart count
+  const { data: cartCount = 0, isError: cartError } = useQuery({
+    queryKey: ["navbar-cart-count"],
+    queryFn: fetchCartCount,
+    enabled: isAuthenticated,
+    staleTime: 1000 * 60 * 5,
+  });
+
+  // Reset cart count when logged out
+  useEffect(() => {
+    if (!isAuthenticated) {
+      queryClient.setQueryData(["navbar-cart-count"], 0);
+    }
+  }, [isAuthenticated, queryClient]);
+
+  // Listen for cart updates from other components
+  useEffect(() => {
+    const refreshCartCount = () => {
+      if (isAuthenticated) {
+        queryClient.invalidateQueries({
+          queryKey: ["navbar-cart-count"],
+        });
+      }
+    };
+
+    window.addEventListener("cartUpdated", refreshCartCount);
+
+    return () => {
+      window.removeEventListener("cartUpdated", refreshCartCount);
+    };
+  }, [isAuthenticated, queryClient]);
+
   // Presentation only: clear navbar over the homepage video
-  const [scrolled, setScrolled] = useState(false);
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40);
+
     onScroll();
+
     window.addEventListener("scroll", onScroll, { passive: true });
+
     return () => window.removeEventListener("scroll", onScroll);
   }, []);
+
   const clear =
     location.pathname === "/" && !scrolled && !menuOpen && !searchOpen;
 
@@ -44,75 +126,6 @@ function Navbar() {
     { name: "Categories", path: "/categories" },
     { name: "Contact", path: "/contact" },
   ];
-
-  // Get logged-in user ID from JWT
-  const getLoggedInUserId = () => {
-    try {
-      const token = localStorage.getItem("access");
-      if (!token) return null;
-
-      const payload = token.split(".")[1];
-      const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-
-      const decoded = JSON.parse(
-        atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
-      );
-
-      return Number(decoded.user_id);
-    } catch {
-      return null;
-    }
-  };
-
-  // Fetch cart count for logged-in user
-  const fetchCartCount = useCallback(async () => {
-    if (!isAuthenticated) {
-      setCartCount(0);
-      return;
-    }
-
-    try {
-      const [cartResponse, itemsResponse] = await Promise.all([
-        API.get("carts/"),
-        API.get("cart-items/"),
-      ]);
-
-      const carts = Array.isArray(cartResponse.data)
-        ? cartResponse.data
-        : cartResponse.data.results || [];
-
-      const items = Array.isArray(itemsResponse.data)
-        ? itemsResponse.data
-        : itemsResponse.data.results || [];
-
-      const userId = getLoggedInUserId();
-
-      const currentCart = carts.find((cart) => Number(cart.user) === userId);
-
-      if (!currentCart) {
-        setCartCount(0);
-        return;
-      }
-
-      const total = items
-        .filter((item) => Number(item.cart) === Number(currentCart.id))
-        .reduce((sum, item) => sum + Number(item.quantity || 0), 0);
-
-      setCartCount(total);
-    } catch (error) {
-      console.error("Unable to fetch cart count:", error);
-    }
-  }, [isAuthenticated]);
-
-  useEffect(() => {
-    fetchCartCount();
-
-    window.addEventListener("cartUpdated", fetchCartCount);
-
-    return () => {
-      window.removeEventListener("cartUpdated", fetchCartCount);
-    };
-  }, [fetchCartCount, location.pathname]);
 
   // Search products
   const handleSearch = (e) => {
@@ -132,7 +145,13 @@ function Navbar() {
   // Logout
   const handleLogout = () => {
     logout();
-    setCartCount(0);
+
+    queryClient.setQueryData(["navbar-cart-count"], 0);
+
+    queryClient.removeQueries({
+      queryKey: ["navbar-cart-count"],
+    });
+
     setMenuOpen(false);
     navigate("/login");
   };
@@ -176,7 +195,6 @@ function Navbar() {
               </NavLink>
             ))}
 
-            {/* My Orders - Desktop */}
             {isAuthenticated && (
               <NavLink to="/my-orders" className={navClass}>
                 My Orders
@@ -348,7 +366,6 @@ function Navbar() {
                   My Profile
                 </Link>
 
-                {/* My Orders - Mobile */}
                 <Link
                   to="/my-orders"
                   onClick={() => setMenuOpen(false)}

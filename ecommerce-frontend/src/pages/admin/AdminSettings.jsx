@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, NavLink } from "react-router-dom";
 import {
   LayoutDashboard,
@@ -6,7 +6,6 @@ import {
   Package,
   Users,
   Truck,
-  Settings,
   Bell,
   Menu,
   X,
@@ -25,7 +24,6 @@ import {
   EyeOff,
   ChevronRight,
   ArrowUpRight,
-  Palette,
   Clock,
   Languages,
   CreditCard,
@@ -73,18 +71,44 @@ const initialNotifications = {
   promotionalUpdates: false,
 };
 
+const STORAGE_KEY = "elyora_admin_settings_preview";
+
+const readSavedSettings = () => {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+
+    if (!saved) return null;
+
+    return JSON.parse(saved);
+  } catch {
+    return null;
+  }
+};
+
 function AdminSettings() {
+  const savedSettings = readSavedSettings();
+
   const [activeTab, setActiveTab] = useState("Profile");
   const [sidebarOpen, setSidebarOpen] = useState(false);
 
-  const [profile, setProfile] = useState(initialProfile);
-  const [store, setStore] = useState(initialStore);
-  const [preferences, setPreferences] = useState(initialPreferences);
-  const [notifications, setNotifications] = useState(initialNotifications);
+  const [profile, setProfile] = useState(
+    savedSettings?.profile || initialProfile,
+  );
+
+  const [store, setStore] = useState(savedSettings?.store || initialStore);
+
+  const [preferences, setPreferences] = useState(
+    savedSettings?.preferences || initialPreferences,
+  );
+
+  const [notifications, setNotifications] = useState(
+    savedSettings?.notifications || initialNotifications,
+  );
 
   const [passwordVisible, setPasswordVisible] = useState(false);
+  const [newPasswordVisible, setNewPasswordVisible] = useState(false);
   const [confirmVisible, setConfirmVisible] = useState(false);
-  const [twoFactor, setTwoFactor] = useState(false);
+  const [twoFactor, setTwoFactor] = useState(savedSettings?.twoFactor || false);
 
   const [passwords, setPasswords] = useState({
     current: "",
@@ -92,10 +116,24 @@ function AdminSettings() {
     confirm: "",
   });
 
-  const [profileImagePreview, setProfileImagePreview] = useState("");
+  const [profileImagePreview, setProfileImagePreview] = useState(
+    savedSettings?.profileImagePreview || "",
+  );
+
+  useEffect(() => {
+    return () => {
+      if (profileImagePreview.startsWith("blob:")) {
+        URL.revokeObjectURL(profileImagePreview);
+      }
+    };
+  }, [profileImagePreview]);
 
   const tabs = [
-    { name: "Profile", icon: User, description: "Your personal information" },
+    {
+      name: "Profile",
+      icon: User,
+      description: "Your personal information",
+    },
     {
       name: "Store Information",
       icon: Store,
@@ -144,23 +182,39 @@ function AdminSettings() {
 
     if (!file.type.startsWith("image/")) {
       toast.error("Please select a valid image.");
+      e.target.value = "";
       return;
     }
 
     if (file.size > 2 * 1024 * 1024) {
       toast.error("Image size should be below 2 MB.");
+      e.target.value = "";
       return;
     }
 
-    const previewUrl = URL.createObjectURL(file);
-    setProfileImagePreview(previewUrl);
-    toast.success("Profile image preview updated.");
+    const reader = new FileReader();
+
+    reader.onload = () => {
+      setProfileImagePreview(reader.result);
+      toast.success("Profile image preview updated.");
+    };
+
+    reader.onerror = () => {
+      toast.error("Unable to preview this image.");
+    };
+
+    reader.readAsDataURL(file);
   };
 
   const saveChanges = () => {
     if (activeTab === "Profile") {
       if (!profile.name.trim() || !profile.email.trim()) {
         toast.error("Please enter your name and email.");
+        return;
+      }
+
+      if (!/^\S+@\S+\.\S+$/.test(profile.email)) {
+        toast.error("Please enter a valid email address.");
         return;
       }
     }
@@ -170,10 +224,17 @@ function AdminSettings() {
         toast.error("Please enter your store name and email.");
         return;
       }
+
+      if (!/^\S+@\S+\.\S+$/.test(store.email)) {
+        toast.error("Please enter a valid store email address.");
+        return;
+      }
     }
 
     if (activeTab === "Security") {
-      if (passwords.current || passwords.newPassword || passwords.confirm) {
+      const hasPasswordInput = Object.values(passwords).some(Boolean);
+
+      if (hasPasswordInput) {
         if (
           !passwords.current ||
           !passwords.newPassword ||
@@ -193,20 +254,35 @@ function AdminSettings() {
           return;
         }
 
-        toast.success("Password change preview completed.");
-        setPasswords({ current: "", newPassword: "", confirm: "" });
+        toast.error("Password updates are not connected to the backend yet.");
         return;
       }
     }
 
-    toast.success(`${activeTab} settings saved in this preview.`);
+    try {
+      const settingsToSave = {
+        profile,
+        store,
+        preferences,
+        notifications,
+        twoFactor,
+        profileImagePreview,
+      };
+
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(settingsToSave));
+
+      toast.success(`${activeTab} preview settings saved.`);
+    } catch (error) {
+      console.error("Settings save error:", error);
+      toast.error("Unable to save settings in this browser.");
+    }
   };
 
   const Toggle = ({ checked, onChange }) => (
     <button
       type="button"
       onClick={onChange}
-      className={`relative h-6 w-11 rounded-full transition-colors ${
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${
         checked ? "bg-[#1f5c46]" : "bg-slate-300"
       }`}
       aria-pressed={checked}
@@ -273,6 +349,8 @@ function AdminSettings() {
         </Link>
 
         <button
+          type="button"
+          aria-label="Close sidebar"
           onClick={() => setSidebarOpen(false)}
           className="text-white lg:hidden"
         >
@@ -323,6 +401,7 @@ function AdminSettings() {
           <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#d7e9df] font-semibold text-[#174632]">
             A
           </div>
+
           <div>
             <p className="text-sm font-medium text-white">Administrator</p>
             <p className="text-xs text-slate-400">Store Admin</p>
@@ -335,7 +414,9 @@ function AdminSettings() {
   return (
     <div className="min-h-screen bg-[#F4F7FA] text-slate-800">
       {sidebarOpen && (
-        <div
+        <button
+          type="button"
+          aria-label="Close sidebar overlay"
           className="fixed inset-0 z-40 bg-black/50 lg:hidden"
           onClick={() => setSidebarOpen(false)}
         />
@@ -353,6 +434,8 @@ function AdminSettings() {
         <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur-xl sm:px-8">
           <div className="flex items-center gap-3">
             <button
+              type="button"
+              aria-label="Open sidebar"
               onClick={() => setSidebarOpen(true)}
               className="rounded-lg p-2 hover:bg-slate-100 lg:hidden"
             >
@@ -361,6 +444,7 @@ function AdminSettings() {
 
             <div>
               <p className="text-xs text-slate-400">Admin / Configuration</p>
+
               <h1 className="text-lg font-semibold text-[#142435] sm:text-xl">
                 Admin Settings
               </h1>
@@ -371,6 +455,7 @@ function AdminSettings() {
             <span className="hidden text-xs text-slate-400 sm:block">
               Preview settings
             </span>
+
             <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#d7e9df] font-semibold text-[#174632]">
               A
             </div>
@@ -382,13 +467,15 @@ function AdminSettings() {
             <h2 className="text-xl font-semibold text-[#142435]">
               Settings & Configuration
             </h2>
+
             <p className="mt-1 text-sm text-slate-500">
               Manage your account, store preferences and security.
             </p>
           </div>
 
           <div className="grid grid-cols-1 items-start gap-6 xl:grid-cols-[270px_minmax(0,1fr)]">
-            {/* Settings Navigation */}
+            {/* SETTINGS NAVIGATION */}
+
             <aside className="rounded-2xl border border-slate-200 bg-white p-3 shadow-sm">
               <p className="px-3 py-3 text-[10px] font-semibold uppercase tracking-[0.18em] text-slate-400">
                 Settings Menu
@@ -401,6 +488,7 @@ function AdminSettings() {
 
                   return (
                     <button
+                      type="button"
                       key={tab.name}
                       onClick={() => setActiveTab(tab.name)}
                       className={`flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left transition ${
@@ -410,12 +498,14 @@ function AdminSettings() {
                       }`}
                     >
                       <Icon size={19} />
+
                       <div className="min-w-0 flex-1">
                         <p className="text-sm font-semibold">{tab.name}</p>
                         <p className="mt-0.5 text-[10px] opacity-70">
                           {tab.description}
                         </p>
                       </div>
+
                       <ChevronRight size={15} />
                     </button>
                   );
@@ -423,31 +513,36 @@ function AdminSettings() {
               </div>
             </aside>
 
-            {/* Settings Content */}
+            {/* SETTINGS CONTENT */}
+
             <section className="min-w-0 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
               <div className="flex flex-col justify-between gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:px-7 sm:py-6">
                 <div>
                   <h3 className="text-lg font-semibold text-[#142435]">
                     {activeTab}
                   </h3>
+
                   <p className="mt-1 text-xs text-slate-400">
                     {tabs.find((tab) => tab.name === activeTab)?.description}
                   </p>
                 </div>
 
                 <span className="inline-flex w-fit items-center gap-2 rounded-full bg-[#eaf4ee] px-3 py-1.5 text-xs font-medium text-[#1f5c46]">
-                  <Check size={13} /> Preview mode
+                  <Check size={13} />
+                  Preview mode
                 </span>
               </div>
 
               <div className="space-y-7 p-5 sm:p-7">
                 {/* PROFILE */}
+
                 {activeTab === "Profile" && (
                   <>
                     <div>
                       <h4 className="font-semibold text-[#142435]">
                         Profile Information
                       </h4>
+
                       <p className="mt-1 text-xs text-slate-400">
                         Update your administrator account details.
                       </p>
@@ -459,7 +554,7 @@ function AdminSettings() {
                           {profileImagePreview ? (
                             <img
                               src={profileImagePreview}
-                              alt="Admin"
+                              alt="Admin profile"
                               className="h-full w-full object-cover"
                             />
                           ) : (
@@ -487,9 +582,11 @@ function AdminSettings() {
                         <h4 className="font-semibold text-[#142435]">
                           Profile Photo
                         </h4>
+
                         <p className="mt-1 text-xs text-slate-400">
                           JPG or PNG. Maximum size 2 MB.
                         </p>
+
                         <label
                           htmlFor="profile-image"
                           className="mt-3 inline-block cursor-pointer rounded-lg border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 transition hover:bg-slate-50"
@@ -507,6 +604,7 @@ function AdminSettings() {
                         placeholder="Your full name"
                         icon={User}
                       />
+
                       <Field
                         label="Email Address"
                         type="email"
@@ -515,6 +613,7 @@ function AdminSettings() {
                         placeholder="admin@example.com"
                         icon={Mail}
                       />
+
                       <Field
                         label="Phone Number"
                         value={profile.phone}
@@ -522,6 +621,7 @@ function AdminSettings() {
                         placeholder="+91 XXXXX XXXXX"
                         icon={Phone}
                       />
+
                       <Field
                         label="Role"
                         value={profile.role}
@@ -534,12 +634,14 @@ function AdminSettings() {
                 )}
 
                 {/* STORE INFORMATION */}
+
                 {activeTab === "Store Information" && (
                   <>
                     <div>
                       <h4 className="font-semibold text-[#142435]">
                         Store Details
                       </h4>
+
                       <p className="mt-1 text-xs text-slate-400">
                         Manage your public store information.
                       </p>
@@ -553,6 +655,7 @@ function AdminSettings() {
                         placeholder="Your store name"
                         icon={Store}
                       />
+
                       <Field
                         label="Store Email"
                         type="email"
@@ -561,6 +664,7 @@ function AdminSettings() {
                         placeholder="support@example.com"
                         icon={Mail}
                       />
+
                       <Field
                         label="Contact Number"
                         value={store.phone}
@@ -568,6 +672,7 @@ function AdminSettings() {
                         placeholder="+91 XXXXX XXXXX"
                         icon={Phone}
                       />
+
                       <Field
                         label="Store Address"
                         value={store.address}
@@ -575,6 +680,7 @@ function AdminSettings() {
                         placeholder="City, State, Country"
                         icon={MapPin}
                       />
+
                       <div className="sm:col-span-2">
                         <Field
                           label="Store Description"
@@ -592,12 +698,14 @@ function AdminSettings() {
                 )}
 
                 {/* PREFERENCES */}
+
                 {activeTab === "Preferences" && (
                   <>
                     <div>
                       <h4 className="font-semibold text-[#142435]">
                         Regional Preferences
                       </h4>
+
                       <p className="mt-1 text-xs text-slate-400">
                         Customize the way your admin dashboard displays
                         information.
@@ -610,11 +718,13 @@ function AdminSettings() {
                           <label className="mb-2 block text-sm font-medium text-slate-600">
                             Currency
                           </label>
+
                           <div className="relative">
                             <CreditCard
                               size={17}
                               className="absolute left-3 top-3.5 text-slate-400"
                             />
+
                             <select
                               value={preferences.currency}
                               onChange={(e) =>
@@ -636,11 +746,13 @@ function AdminSettings() {
                           <label className="mb-2 block text-sm font-medium text-slate-600">
                             Language
                           </label>
+
                           <div className="relative">
                             <Languages
                               size={17}
                               className="absolute left-3 top-3.5 text-slate-400"
                             />
+
                             <select
                               value={preferences.language}
                               onChange={(e) =>
@@ -659,11 +771,13 @@ function AdminSettings() {
                           <label className="mb-2 block text-sm font-medium text-slate-600">
                             Timezone
                           </label>
+
                           <div className="relative">
                             <Clock
                               size={17}
                               className="absolute left-3 top-3.5 text-slate-400"
                             />
+
                             <select
                               value={preferences.timezone}
                               onChange={(e) =>
@@ -690,12 +804,14 @@ function AdminSettings() {
                     <div className="rounded-xl border border-[#e7eee9] bg-[#f8fbf9] p-4">
                       <div className="flex items-start gap-3">
                         <Globe size={19} className="mt-0.5 text-[#1f5c46]" />
+
                         <div>
                           <p className="text-sm font-semibold text-[#142435]">
                             Regional display
                           </p>
+
                           <p className="mt-1 text-xs leading-5 text-slate-500">
-                            These settings are currently a local preview. They
+                            These settings are saved as a local preview. They
                             won't change your live store currency, language or
                             timezone until connected to the backend.
                           </p>
@@ -706,12 +822,14 @@ function AdminSettings() {
                 )}
 
                 {/* NOTIFICATIONS */}
+
                 {activeTab === "Notifications" && (
                   <>
                     <div>
                       <h4 className="font-semibold text-[#142435]">
                         Notification Preferences
                       </h4>
+
                       <p className="mt-1 text-xs text-slate-400">
                         Choose which store events you want to receive updates
                         about.
@@ -763,10 +881,12 @@ function AdminSettings() {
                             <p className="text-sm font-semibold text-[#142435]">
                               {item.title}
                             </p>
+
                             <p className="mt-1 text-xs text-slate-400">
                               {item.description}
                             </p>
                           </div>
+
                           <Toggle
                             checked={notifications[item.key]}
                             onChange={() => updateNotification(item.key)}
@@ -778,12 +898,14 @@ function AdminSettings() {
                 )}
 
                 {/* SECURITY */}
+
                 {activeTab === "Security" && (
                   <>
                     <div>
                       <h4 className="font-semibold text-[#142435]">
                         Account Security
                       </h4>
+
                       <p className="mt-1 text-xs text-slate-400">
                         Manage your password and security preferences.
                       </p>
@@ -794,10 +916,12 @@ function AdminSettings() {
                         <div className="rounded-xl bg-[#eaf4ee] p-3 text-[#1f5c46]">
                           <LockKeyhole size={20} />
                         </div>
+
                         <div>
                           <p className="font-semibold text-[#142435]">
                             Change Password
                           </p>
+
                           <p className="mt-1 text-xs text-slate-400">
                             Choose a strong password for your account.
                           </p>
@@ -809,23 +933,26 @@ function AdminSettings() {
                           <label className="mb-2 block text-sm font-medium text-slate-600">
                             Current Password
                           </label>
+
                           <div className="relative">
                             <input
                               type={passwordVisible ? "text" : "password"}
                               value={passwords.current}
                               onChange={(e) =>
-                                setPasswords({
-                                  ...passwords,
+                                setPasswords((prev) => ({
+                                  ...prev,
                                   current: e.target.value,
-                                })
+                                }))
                               }
                               placeholder="Enter current password"
                               className="w-full rounded-xl border border-slate-200 px-4 py-3 pr-12 text-sm outline-none focus:border-[#1f5c46]"
                             />
+
                             <button
                               type="button"
+                              aria-label="Toggle current password visibility"
                               onClick={() =>
-                                setPasswordVisible(!passwordVisible)
+                                setPasswordVisible((prev) => !prev)
                               }
                               className="absolute right-3 top-3.5 text-slate-400"
                             >
@@ -842,40 +969,61 @@ function AdminSettings() {
                           <label className="mb-2 block text-sm font-medium text-slate-600">
                             New Password
                           </label>
-                          <input
-                            type="password"
-                            value={passwords.newPassword}
-                            onChange={(e) =>
-                              setPasswords({
-                                ...passwords,
-                                newPassword: e.target.value,
-                              })
-                            }
-                            placeholder="Enter new password"
-                            className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-[#1f5c46]"
-                          />
+
+                          <div className="relative">
+                            <input
+                              type={newPasswordVisible ? "text" : "password"}
+                              value={passwords.newPassword}
+                              onChange={(e) =>
+                                setPasswords((prev) => ({
+                                  ...prev,
+                                  newPassword: e.target.value,
+                                }))
+                              }
+                              placeholder="Enter new password"
+                              className="w-full rounded-xl border border-slate-200 px-4 py-3 pr-12 text-sm outline-none focus:border-[#1f5c46]"
+                            />
+
+                            <button
+                              type="button"
+                              aria-label="Toggle new password visibility"
+                              onClick={() =>
+                                setNewPasswordVisible((prev) => !prev)
+                              }
+                              className="absolute right-3 top-3.5 text-slate-400"
+                            >
+                              {newPasswordVisible ? (
+                                <EyeOff size={18} />
+                              ) : (
+                                <Eye size={18} />
+                              )}
+                            </button>
+                          </div>
                         </div>
 
                         <div>
                           <label className="mb-2 block text-sm font-medium text-slate-600">
                             Confirm New Password
                           </label>
+
                           <div className="relative">
                             <input
                               type={confirmVisible ? "text" : "password"}
                               value={passwords.confirm}
                               onChange={(e) =>
-                                setPasswords({
-                                  ...passwords,
+                                setPasswords((prev) => ({
+                                  ...prev,
                                   confirm: e.target.value,
-                                })
+                                }))
                               }
                               placeholder="Confirm new password"
                               className="w-full rounded-xl border border-slate-200 px-4 py-3 pr-12 text-sm outline-none focus:border-[#1f5c46]"
                             />
+
                             <button
                               type="button"
-                              onClick={() => setConfirmVisible(!confirmVisible)}
+                              aria-label="Toggle confirm password visibility"
+                              onClick={() => setConfirmVisible((prev) => !prev)}
                               className="absolute right-3 top-3.5 text-slate-400"
                             >
                               {confirmVisible ? (
@@ -894,10 +1042,12 @@ function AdminSettings() {
                         <div className="rounded-xl bg-blue-50 p-3 text-blue-600">
                           <Smartphone size={20} />
                         </div>
+
                         <div>
                           <p className="text-sm font-semibold text-[#142435]">
                             Two-Factor Authentication
                           </p>
+
                           <p className="mt-1 text-xs text-slate-400">
                             Additional account verification (preview only).
                           </p>
@@ -906,7 +1056,7 @@ function AdminSettings() {
 
                       <Toggle
                         checked={twoFactor}
-                        onChange={() => setTwoFactor(!twoFactor)}
+                        onChange={() => setTwoFactor((prev) => !prev)}
                       />
                     </div>
 
@@ -916,10 +1066,12 @@ function AdminSettings() {
                           size={19}
                           className="mt-0.5 text-amber-600"
                         />
+
                         <div>
                           <p className="text-sm font-semibold text-amber-800">
                             Security preview
                           </p>
+
                           <p className="mt-1 text-xs leading-5 text-amber-700">
                             Password updates and two-factor authentication are
                             not connected to your real account yet.
@@ -933,10 +1085,11 @@ function AdminSettings() {
 
               <div className="flex flex-col-reverse justify-between gap-3 border-t border-slate-100 px-5 py-5 sm:flex-row sm:items-center sm:px-7">
                 <p className="text-xs text-slate-400">
-                  Changes are currently preview-only.
+                  Changes are saved locally as preview settings only.
                 </p>
 
                 <button
+                  type="button"
                   onClick={saveChanges}
                   className="inline-flex items-center justify-center gap-2 rounded-xl bg-[#1f5c46] px-6 py-3 text-sm font-semibold text-white shadow-lg shadow-[#1f5c46]/15 transition hover:-translate-y-0.5 hover:bg-[#174632]"
                 >

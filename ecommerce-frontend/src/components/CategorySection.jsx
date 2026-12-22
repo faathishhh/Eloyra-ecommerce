@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { ArrowUpRight, Layers, LoaderCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import { Curtain } from "./motion";
@@ -27,37 +27,34 @@ const getCategoryImage = (name = "") => {
 };
 
 function CategorySection() {
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
+  const {
+    data: categories = [],
+    isPending: loading,
+    isError,
+    error,
+  } = useQuery({
+    queryKey: ["home-categories"],
+    queryFn: async () => {
+      const response = await API.get("categories/");
+      return Array.isArray(response.data)
+        ? response.data
+        : response.data?.results || [];
+    },
+    staleTime: 1000 * 60 * 5,
+  });
 
-  useEffect(() => {
-    const fetchCategories = async () => {
-      try {
-        const response = await API.get("categories/");
-        setCategories(
-          Array.isArray(response.data)
-            ? response.data
-            : response.data.results || [],
-        );
-      } catch (error) {
-        console.error(
-          "Categories API Error:",
-          error.response?.data || error.message,
-        );
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchCategories();
-  }, []);
+  if (isError) {
+    console.error(
+      "Home Categories API Error:",
+      error?.response?.data || error?.message,
+    );
+  }
 
   return (
     <section className="bg-ivory px-5 py-20 sm:px-8 lg:px-12 lg:py-24">
       <div className="mx-auto max-w-7xl">
         <div className="mb-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
           <div>
-
             <h2 className="mt-3 text-3xl font-display text-forest sm:text-5xl">
               Explore our collections
             </h2>
@@ -81,6 +78,13 @@ function CategorySection() {
           <div className="flex min-h-60 items-center justify-center">
             <LoaderCircle className="animate-spin text-[#7d6330]" size={30} />
           </div>
+        ) : isError ? (
+          <div className="rounded-2xl bg-[#f4efe4] py-16 text-center">
+            <Layers className="mx-auto mb-3 text-[#7d6330]" size={32} />
+            <p className="text-sm text-gray-500">
+              Unable to load collections right now. Please try again later.
+            </p>
+          </div>
         ) : categories.length === 0 ? (
           <div className="rounded-2xl bg-[#f4efe4] py-16 text-center">
             <Layers className="mx-auto mb-3 text-[#7d6330]" size={32} />
@@ -91,34 +95,41 @@ function CategorySection() {
         ) : (
           <div className="grid grid-flow-dense gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {categories.map((category, index) => (
-              <Curtain key={category.id} delay={(index % 3) * 0.12} className={index % 5 === 0 ? "sm:col-span-2" : ""}>
-              <Link
-                to="/products"
-                className="group relative isolate flex h-80 w-full items-end overflow-hidden bg-forest lg:h-[28rem]"
+              <Curtain
+                key={category.id}
+                delay={(index % 3) * 0.12}
+                className={index % 5 === 0 ? "sm:col-span-2" : ""}
               >
-                <div className="absolute inset-0 -z-20">
-                    <CategoryMedia name={category.name} image={getCategoryImage(category.name)} className="transition duration-700 group-hover:scale-110" />
+                <Link
+                  to="/products"
+                  className="group relative isolate flex h-80 w-full items-end overflow-hidden bg-forest lg:h-[28rem]"
+                >
+                  <div className="absolute inset-0 -z-20">
+                    <CategoryMedia
+                      name={category.name}
+                      image={getCategoryImage(category.name)}
+                      className="transition duration-700 group-hover:scale-110"
+                    />
                   </div>
 
-                <div className="absolute inset-0 -z-10 bg-gradient-to-t from-[#10261f]/90 via-[#10261f]/20 to-transparent transition duration-500 group-hover:from-[#10261f]/95" />
+                  <div className="absolute inset-0 -z-10 bg-gradient-to-t from-[#10261f]/90 via-[#10261f]/20 to-transparent transition duration-500 group-hover:from-[#10261f]/95" />
 
-                <div className="flex w-full items-end justify-between gap-4 p-7 sm:p-8">
-                  <div>
+                  <div className="flex w-full items-end justify-between gap-4 p-7 sm:p-8">
+                    <div>
+                      <h3 className="mt-3 font-display text-3xl capitalize text-white sm:text-3xl">
+                        {category.name}
+                      </h3>
 
-                    <h3 className="mt-3 font-display text-3xl capitalize text-white sm:text-3xl">
-                      {category.name}
-                    </h3>
+                      <p className="mt-2 text-xs text-white/70">
+                        Discover the collection
+                      </p>
+                    </div>
 
-                    <p className="mt-2 text-xs text-white/70">
-                      Discover the collection
-                    </p>
+                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/50 bg-white/10 text-white backdrop-blur-sm transition duration-300 group-hover:rotate-45 group-hover:bg-[#e3cf9f] group-hover:text-[#10261f]">
+                      <ArrowUpRight size={20} />
+                    </span>
                   </div>
-
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/50 bg-white/10 text-white backdrop-blur-sm transition duration-300 group-hover:rotate-45 group-hover:bg-[#e3cf9f] group-hover:text-[#10261f]">
-                    <ArrowUpRight size={20} />
-                  </span>
-                </div>
-              </Link>
+                </Link>
               </Curtain>
             ))}
           </div>

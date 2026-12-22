@@ -1,9 +1,30 @@
 
-import { useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
-import { Mail, ArrowRight, ArrowLeft, ShieldCheck, Loader2 } from "lucide-react";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation } from "@tanstack/react-query";
+import {
+    Mail,
+    ArrowRight,
+    ArrowLeft,
+    ShieldCheck,
+    Loader2,
+} from "lucide-react";
+
 import AuthLayout from "../../components/AuthLayout";
 import API from "../../api/axios";
+
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+
+const otpSchema = z.object({
+    otp: z
+        .string()
+        .length(6, "Please enter a valid 6-digit OTP.")
+        .regex(/^\d{6}$/, "OTP must contain only numbers."),
+});
 
 function VerifyOTP() {
     const location = useLocation();
@@ -11,43 +32,50 @@ function VerifyOTP() {
 
     const email = location.state?.email || "";
 
-    const [otp, setOtp] = useState("");
-    const [error, setError] = useState("");
-    const [loading, setLoading] = useState(false);
+    const {
+        register,
+        handleSubmit,
+        setError,
+        formState: { errors },
+    } = useForm({
+        resolver: zodResolver(otpSchema),
+        defaultValues: {
+            otp: "",
+        },
+    });
 
-    const handleSubmit = async (e) => {
-        e.preventDefault();
-        setError("");
-
-        if (otp.length !== 6) {
-            setError("Please enter a valid 6-digit OTP.");
-            return;
-        }
-
-        try {
-            setLoading(true);
-
+    const verifyMutation = useMutation({
+        mutationFn: async (formData) => {
             await API.post("verify-otp/", {
                 email,
-                otp
+                otp: formData.otp,
             });
 
+            return formData.otp;
+        },
+
+        onSuccess: (otp) => {
             navigate("/reset-password", {
-                state: { email, otp }
+                state: { email, otp },
             });
+        },
 
-        } catch (error) {
+        onError: (error) => {
             const data = error.response?.data;
 
-            setError(
-                data?.detail ||
-                data?.otp?.[0] ||
-                data?.message ||
-                "Invalid OTP. Please try again."
-            );
-        } finally {
-            setLoading(false);
-        }
+            setError("root.server", {
+                type: "server",
+                message:
+                    data?.detail ||
+                    data?.otp?.[0] ||
+                    data?.message ||
+                    "Invalid OTP. Please try again.",
+            });
+        },
+    });
+
+    const onSubmit = (formData) => {
+        verifyMutation.mutate(formData);
     };
 
     return (
@@ -64,7 +92,7 @@ function VerifyOTP() {
                 </Link>
             }
         >
-            <form onSubmit={handleSubmit} className="space-y-5">
+            <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
 
                 <div className="text-center mb-6">
                     <div className="w-16 h-16 rounded-2xl bg-[#f4efe4] text-[#1f5c46] flex items-center justify-center mx-auto mb-4">
@@ -81,36 +109,48 @@ function VerifyOTP() {
                 </div>
 
                 <div>
-                    <label className="block text-sm font-semibold text-[#10261f] mb-2">
+                    <Label
+                        htmlFor="otp"
+                        className="block text-sm font-semibold text-[#10261f] mb-2"
+                    >
                         Enter OTP
-                    </label>
+                    </Label>
 
-                    <input
+                    <Input
+                        id="otp"
                         type="text"
                         inputMode="numeric"
                         maxLength={6}
                         placeholder="000000"
-                        value={otp}
-                        onChange={(e) =>
-                            setOtp(e.target.value.replace(/\D/g, ""))
-                        }
-                        required
-                        className="w-full text-center tracking-[0.6em] text-2xl font-bold py-4 border border-gray-200 rounded-xl outline-none focus:border-[#1f5c46] focus:ring-2 focus:ring-[#1f5c46]/10"
+                        autoComplete="one-time-code"
+                        {...register("otp", {
+                            onChange: (event) => {
+                                event.target.value =
+                                    event.target.value.replace(/\D/g, "");
+                            },
+                        })}
+                        className="w-full text-center tracking-[0.6em] text-2xl font-bold py-4 border border-gray-200 rounded-xl focus-visible:border-[#1f5c46] focus-visible:ring-[#1f5c46]/10"
                     />
+
+                    {errors.otp && (
+                        <p className="text-red-600 text-sm mt-2">
+                            {errors.otp.message}
+                        </p>
+                    )}
                 </div>
 
-                {error && (
+                {errors.root?.server && (
                     <div className="bg-red-50 border border-red-100 text-red-600 text-sm p-3 rounded-xl">
-                        {error}
+                        {errors.root.server.message}
                     </div>
                 )}
 
-                <button
+                <Button
                     type="submit"
-                    disabled={loading}
-                    className="w-full bg-[#10261f] hover:bg-[#10261f] disabled:opacity-60 text-white py-3.5 rounded-xl font-semibold flex items-center justify-center gap-2 transition"
+                    disabled={verifyMutation.isPending}
+                    className="w-full bg-[#10261f] hover:bg-[#1f5c46] disabled:opacity-60 text-white py-3.5 rounded-xl font-semibold flex items-center justify-center gap-2 transition"
                 >
-                    {loading ? (
+                    {verifyMutation.isPending ? (
                         <>
                             <Loader2 size={19} className="animate-spin" />
                             Verifying...
@@ -121,7 +161,7 @@ function VerifyOTP() {
                             <ArrowRight size={18} />
                         </>
                     )}
-                </button>
+                </Button>
 
             </form>
         </AuthLayout>

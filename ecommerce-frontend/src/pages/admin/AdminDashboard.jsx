@@ -1,5 +1,6 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { NavLink, Link } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import toast from "react-hot-toast";
 
 import {
@@ -57,6 +58,15 @@ const statusStyles = {
 };
 
 // =====================================
+// API
+// =====================================
+
+const fetchDashboard = async () => {
+  const response = await API.get("dashboard/");
+  return response.data;
+};
+
+// =====================================
 // SIDEBAR NAVIGATION
 // =====================================
 
@@ -99,51 +109,40 @@ const navigation = [
 // =====================================
 
 function AdminDashboard() {
-  const [dashboard, setDashboard] = useState(null);
-
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState("");
 
-  // =====================================
-  // FETCH DASHBOARD DATA
-  // =====================================
+  const {
+    data: dashboard,
+    isLoading,
+    isError,
+    isFetching,
+    refetch,
+  } = useQuery({
+    queryKey: ["admin-dashboard"],
+    queryFn: fetchDashboard,
+    staleTime: 60 * 1000,
+    refetchOnWindowFocus: false,
+    retry: 1,
+    meta: {
+      onError: () => toast.error("Unable to load dashboard data."),
+    },
+  });
 
-  const loadDashboard = async (showLoader = true) => {
-    if (showLoader) setLoading(true);
-    else setRefreshing(true);
-
+  const handleRefresh = async () => {
     try {
-      const response = await API.get("dashboard/");
-
-      setDashboard(response.data);
-    } catch (error) {
-      console.error(
-        "Dashboard API error:",
-        error.response?.status,
-        error.response?.data,
-      );
-
-      toast.error("Unable to load dashboard data.");
-    } finally {
-      setLoading(false);
-      setRefreshing(false);
+      await refetch();
+    } catch {
+      toast.error("Unable to refresh dashboard.");
     }
   };
-
-  useEffect(() => {
-    loadDashboard();
-  }, []);
 
   // =====================================
   // DASHBOARD DATA
   // =====================================
 
   const pendingOrders = dashboard?.orders?.pending || 0;
-
   const confirmedOrders = dashboard?.orders?.confirmed || 0;
-
   const deliveredOrders = dashboard?.orders?.delivered || 0;
 
   const recentOrders = (dashboard?.recent_orders || [])
@@ -211,7 +210,6 @@ function AdminDashboard() {
 
           <div>
             <h1 className="text-xl font-bold tracking-[0.15em]">ELYORA</h1>
-
             <p className="text-[10px] tracking-[0.22em] text-slate-400">
               ADMINISTRATION
             </p>
@@ -219,6 +217,8 @@ function AdminDashboard() {
         </Link>
 
         <button
+          type="button"
+          aria-label="Close sidebar"
           onClick={() => setSidebarOpen(false)}
           className="rounded-lg p-2 text-slate-400 hover:bg-white/10 lg:hidden"
         >
@@ -250,7 +250,6 @@ function AdminDashboard() {
                 }
               >
                 <Icon size={19} />
-
                 {item.label}
 
                 {item.end && <ChevronRight size={16} className="ml-auto" />}
@@ -269,7 +268,6 @@ function AdminDashboard() {
 
             <div>
               <p className="text-sm font-semibold">Administrator</p>
-
               <p className="text-xs text-slate-400">Store Management</p>
             </div>
           </div>
@@ -303,6 +301,7 @@ function AdminDashboard() {
       {sidebarOpen && (
         <div className="fixed inset-0 z-50 lg:hidden">
           <button
+            type="button"
             aria-label="Close sidebar"
             onClick={() => setSidebarOpen(false)}
             className="absolute inset-0 bg-black/50"
@@ -322,6 +321,8 @@ function AdminDashboard() {
         <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md sm:px-8">
           <div className="flex items-center gap-4">
             <button
+              type="button"
+              aria-label="Open sidebar"
               onClick={() => setSidebarOpen(true)}
               className="rounded-xl border border-slate-200 p-2 text-slate-700 lg:hidden"
             >
@@ -330,7 +331,6 @@ function AdminDashboard() {
 
             <div>
               <p className="text-xs text-slate-400">ELYORA / ADMIN</p>
-
               <h2 className="text-lg font-bold text-[#142435]">Dashboard</h2>
             </div>
           </div>
@@ -351,14 +351,16 @@ function AdminDashboard() {
             </div>
 
             <button
-              onClick={() => loadDashboard(false)}
-              disabled={refreshing}
+              type="button"
+              onClick={handleRefresh}
+              disabled={isFetching}
               title="Refresh dashboard"
-              className="rounded-xl border border-slate-200 p-2.5 text-slate-600 transition hover:bg-slate-50"
+              aria-label="Refresh dashboard"
+              className="rounded-xl border border-slate-200 p-2.5 text-slate-600 transition hover:bg-slate-50 disabled:opacity-60"
             >
               <RefreshCw
                 size={18}
-                className={refreshing ? "animate-spin" : ""}
+                className={isFetching ? "animate-spin" : ""}
               />
             </button>
 
@@ -398,11 +400,11 @@ function AdminDashboard() {
             </Link>
           </section>
 
-          {loading ? (
+          {isLoading ? (
             <div className="flex min-h-[400px] items-center justify-center">
               <LoaderCircle size={38} className="animate-spin text-[#1f5c46]" />
             </div>
-          ) : !dashboard ? (
+          ) : isError || !dashboard ? (
             <div className="flex min-h-[300px] flex-col items-center justify-center rounded-2xl border border-slate-200 bg-white p-8 text-center">
               <ShoppingBag size={38} className="mb-3 text-slate-300" />
 
@@ -415,10 +417,12 @@ function AdminDashboard() {
               </p>
 
               <button
-                onClick={() => loadDashboard()}
-                className="mt-5 rounded-xl bg-[#1f5c46] px-5 py-3 text-sm font-semibold text-white"
+                type="button"
+                onClick={() => refetch()}
+                disabled={isFetching}
+                className="mt-5 rounded-xl bg-[#1f5c46] px-5 py-3 text-sm font-semibold text-white disabled:opacity-60"
               >
-                Try Again
+                {isFetching ? "Loading..." : "Try Again"}
               </button>
             </div>
           ) : (
@@ -452,7 +456,6 @@ function AdminDashboard() {
 
                       <div className="mt-5 flex items-center gap-2 border-t border-slate-100 pt-4">
                         <span className="h-2 w-2 rounded-full bg-[#1f5c46]" />
-
                         <p className="text-xs text-slate-500">{stat.note}</p>
                       </div>
                     </div>
@@ -483,9 +486,7 @@ function AdminDashboard() {
                   <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
                     <div className="rounded-xl bg-amber-50 p-5">
                       <Clock className="mb-3 text-amber-600" size={22} />
-
                       <p className="text-sm text-amber-700">Pending</p>
-
                       <h3 className="mt-1 text-2xl font-bold text-amber-800">
                         {pendingOrders}
                       </h3>
@@ -493,9 +494,7 @@ function AdminDashboard() {
 
                     <div className="rounded-xl bg-blue-50 p-5">
                       <ShoppingBag className="mb-3 text-blue-600" size={22} />
-
                       <p className="text-sm text-blue-700">Confirmed</p>
-
                       <h3 className="mt-1 text-2xl font-bold text-blue-800">
                         {confirmedOrders}
                       </h3>
@@ -506,9 +505,7 @@ function AdminDashboard() {
                         className="mb-3 text-emerald-600"
                         size={22}
                       />
-
                       <p className="text-sm text-emerald-700">Delivered</p>
-
                       <h3 className="mt-1 text-2xl font-bold text-emerald-800">
                         {deliveredOrders}
                       </h3>
@@ -524,7 +521,6 @@ function AdminDashboard() {
                   <div className="relative">
                     <div className="mb-6 flex items-center justify-between">
                       <p className="text-sm text-slate-300">Total Revenue</p>
-
                       <CircleDollarSign size={24} className="text-[#35D1BB]" />
                     </div>
 
@@ -550,7 +546,6 @@ function AdminDashboard() {
                 <div className="flex flex-col justify-between gap-3 border-b border-slate-100 p-5 sm:flex-row sm:items-center">
                   <div>
                     <h2 className="font-bold text-[#142435]">Recent Orders</h2>
-
                     <p className="mt-1 text-xs text-slate-500">
                       Latest orders placed by customers
                     </p>
@@ -567,7 +562,6 @@ function AdminDashboard() {
                       size={38}
                       className="mx-auto mb-3 text-slate-300"
                     />
-
                     <p className="text-sm text-slate-500">
                       No orders available.
                     </p>
@@ -630,7 +624,7 @@ function AdminDashboard() {
                 <div className="flex justify-end border-t border-slate-100 p-4">
                   <Link
                     to="/admin/orders"
-                    className="flex items-center gap-2 text-sm font-semibold text-[#1f5c46] hover:text-[#1f5c46]"
+                    className="flex items-center gap-2 text-sm font-semibold text-[#1f5c46] hover:text-[#174b39]"
                   >
                     View All Orders
                     <ArrowRight size={16} />

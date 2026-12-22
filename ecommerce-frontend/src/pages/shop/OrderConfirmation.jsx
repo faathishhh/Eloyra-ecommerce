@@ -1,4 +1,5 @@
 import { Link, useLocation, Navigate } from "react-router-dom";
+
 import {
   CheckCircle2,
   Package,
@@ -18,14 +19,12 @@ function OrderConfirmation() {
   const order = location.state?.order;
   const paymentMethod = location.state?.paymentMethod || "COD";
 
-  // Prevent opening confirmation without a created order.
   if (!order) {
     return <Navigate to="/products" replace />;
   }
 
   const address = order.address_details || {};
   const items = order.order_items || [];
-
   const orderStatus = order.status || "Pending";
 
   const formatAmount = (amount) => Number(amount || 0).toFixed(2);
@@ -36,7 +35,6 @@ function OrderConfirmation() {
 
       <main className="mx-auto max-w-3xl px-5 py-14 sm:px-8">
         <div className="rounded-3xl border border-[#dfe5d6] bg-white p-7 text-center shadow-sm sm:p-12">
-          {/* SUCCESS ICON */}
           <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#f4efe4]">
             <CheckCircle2 size={44} className="text-[#1f5c46]" />
           </div>
@@ -54,7 +52,6 @@ function OrderConfirmation() {
             ELYORA.
           </p>
 
-          {/* ORDER DETAILS */}
           <div className="mt-9 rounded-2xl bg-[#f4efe4] p-6">
             <p className="text-sm text-gray-500">Order number</p>
 
@@ -82,7 +79,6 @@ function OrderConfirmation() {
             </div>
           </div>
 
-          {/* PAYMENT METHOD */}
           <div className="mt-6 rounded-2xl border border-[#dfe5d6] p-5 text-left">
             <h3 className="flex items-center gap-2 font-bold text-[#10261f]">
               <Wallet size={19} className="text-[#1f5c46]" />
@@ -113,7 +109,6 @@ function OrderConfirmation() {
             </p>
           </div>
 
-          {/* ORDERED ITEMS */}
           <div className="mt-8 text-left">
             <h3 className="flex items-center gap-2 font-bold text-[#10261f]">
               <Package size={19} className="text-[#1f5c46]" />
@@ -151,7 +146,6 @@ function OrderConfirmation() {
             </div>
           </div>
 
-          {/* DELIVERY ADDRESS */}
           <div className="mt-8 text-left">
             <h3 className="flex items-center gap-2 font-bold text-[#10261f]">
               <MapPin size={19} className="text-[#1f5c46]" />
@@ -177,7 +171,6 @@ function OrderConfirmation() {
             </div>
           </div>
 
-          {/* ACTION BUTTONS */}
           <div className="mt-9 flex flex-col justify-center gap-3 sm:flex-row">
             <Link
               to="/products"

@@ -1,12 +1,14 @@
-import CategoryMedia from "../../components/CategoryMedia";
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, LayoutGrid, LoaderCircle, Sparkles } from "lucide-react";
 import toast from "react-hot-toast";
+
+import CategoryMedia from "../../components/CategoryMedia";
 import Navbar from "../../components/Navbar";
 import API from "../../api/axios";
 
-// Select an image based on the category name
+// CATEGORY IMAGES
 const getCategoryImage = (name = "") => {
   const category = name.toLowerCase();
 
@@ -31,35 +33,46 @@ const getCategoryImage = (name = "") => {
   return "https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=1000&q=85";
 };
 
+// FETCH CATEGORIES
+const fetchCategories = async () => {
+  const response = await API.get("categories/");
+
+  return Array.isArray(response.data)
+    ? response.data
+    : response.data.results || [];
+};
+
 function Categories() {
-  const [categories, setCategories] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [activeId, setActiveId] = useState(null); // which category backdrop to show
-  const active = categories.find((c) => c.id === activeId) || categories[0];
+  const [activeId, setActiveId] = useState(null);
 
+  // TANSTACK QUERY
+  const {
+    data: categories = [],
+    isPending: loading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ["categories-page"],
+    queryFn: fetchCategories,
+    staleTime: 1000 * 60 * 5,
+  });
+
+  const active =
+    categories.find((category) => category.id === activeId) || categories[0];
+
+  // ERROR NOTIFICATION
   useEffect(() => {
-    const fetchCategories = async () => {
-      try {
-        const response = await API.get("categories/");
+    if (isError) {
+      console.error(
+        "Categories API Error:",
+        error?.response?.data || error?.message,
+      );
 
-        const data = Array.isArray(response.data)
-          ? response.data
-          : response.data.results || [];
-
-        setCategories(data);
-      } catch (error) {
-        console.error(
-          "Categories API Error:",
-          error.response?.data || error.message,
-        );
-        toast.error("Unable to load categories");
-      } finally {
-        setLoading(false);
-      }
-    };
-
-    fetchCategories();
-  }, []);
+      toast.error("Unable to load categories");
+    }
+  }, [isError, error]);
 
   return (
     <>
@@ -69,7 +82,11 @@ function Categories() {
         {/* HERO SECTION */}
         <section className="relative isolate overflow-hidden bg-[#10261f]">
           <div className="absolute inset-0 -z-20">
-            <CategoryMedia still name={categories[0]?.name} image={getCategoryImage(categories[0]?.name)} />
+            <CategoryMedia
+              still
+              name={categories[0]?.name}
+              image={getCategoryImage(categories[0]?.name)}
+            />
           </div>
 
           <div className="absolute inset-0 -z-10 bg-gradient-to-r from-[#10261f]/95 via-[#10261f]/80 to-[#10261f]/40" />
@@ -101,95 +118,134 @@ function Categories() {
           {active && (
             <div aria-hidden="true" className="absolute inset-0 -z-10">
               <div className="sticky top-20 h-[calc(100svh-5rem)] overflow-hidden">
-                <div key={active.id} className="h-full animate-[unfold_.8s_ease-out]">
-                  <CategoryMedia still name={active.name} image={getCategoryImage(active.name)} />
+                <div
+                  key={active.id}
+                  className="h-full animate-[unfold_.8s_ease-out]"
+                >
+                  <CategoryMedia
+                    still
+                    name={active.name}
+                    image={getCategoryImage(active.name)}
+                  />
                 </div>
+
                 <div className="absolute inset-0 bg-forest/80" />
               </div>
             </div>
           )}
+
           <div className="mx-auto max-w-7xl px-5 py-16 sm:px-8 lg:px-12 lg:py-24">
-          <div className="mb-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
-            <div>
-              <p className="text-xs font-bold uppercase tracking-[0.3em] text-gold">
-                Our collections
-              </p>
+            <div className="mb-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-end">
+              <div>
+                <p className="text-xs font-bold uppercase tracking-[0.3em] text-gold">
+                  Our collections
+                </p>
 
-              <h2 className="mt-3 text-3xl font-semibold font-display text-ivory sm:text-5xl">
-                Shop by Category
-              </h2>
+                <h2 className="mt-3 font-display text-3xl font-semibold text-ivory sm:text-5xl">
+                  Shop by Category
+                </h2>
 
-              <p className="mt-3 max-w-lg text-sm leading-7 text-ivory/80">
-                Find your favourites from our carefully selected collections.
-              </p>
+                <p className="mt-3 max-w-lg text-sm leading-7 text-ivory/80">
+                  Find your favourites from our carefully selected collections.
+                </p>
+              </div>
+
+              <span className="text-sm font-medium text-ivory/80">
+                {categories.length} Collections
+              </span>
             </div>
 
-            <span className="text-sm font-medium text-ivory/80">
-              {categories.length} Collections
-            </span>
-          </div>
+            {/* LOADING STATE */}
+            {loading ? (
+              <div className="flex justify-center py-24">
+                <LoaderCircle
+                  className="animate-spin text-[#1f5c46]"
+                  size={35}
+                />
+              </div>
+            ) : isError ? (
+              /* ERROR STATE */
+              <div className="rounded-2xl bg-white py-20 text-center shadow-sm">
+                <LayoutGrid size={45} className="mx-auto text-gray-300" />
 
-          {loading ? (
-            <div className="flex justify-center py-24">
-              <LoaderCircle className="animate-spin text-[#1f5c46]" size={35} />
-            </div>
-          ) : categories.length === 0 ? (
-            <div className="rounded-2xl bg-white py-20 text-center shadow-sm">
-              <LayoutGrid size={45} className="mx-auto text-gray-300" />
+                <h3 className="mt-4 text-xl font-semibold text-[#10261f]">
+                  Unable to load categories
+                </h3>
 
-              <h3 className="mt-4 text-xl font-semibold text-[#10261f]">
-                No categories available
-              </h3>
+                <p className="mt-2 text-sm text-gray-500">Please try again.</p>
 
-              <p className="mt-2 text-sm text-gray-500">
-                Please check back later.
-              </p>
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
-              {categories.map((category, index) => (
-                <Link
-                  key={category.id}
-                  onPointerEnter={() => setActiveId(category.id)}
-                  onFocus={() => setActiveId(category.id)}
-                  to={`/products?category=${category.id}`}
-                  className="group relative isolate flex aspect-[4/3] w-full items-end overflow-hidden rounded-2xl bg-[#10261f] shadow-sm transition duration-500 hover:-translate-y-1 hover:shadow-2xl"
-                  style={{
-                    animation: `categoryEnter 700ms ease-out ${index * 100}ms both`,
-                  }}
+                <button
+                  type="button"
+                  onClick={() => refetch()}
+                  disabled={isFetching}
+                  className="mt-5 rounded-full bg-[#10261f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46] disabled:cursor-not-allowed disabled:opacity-60"
                 >
-                  {/* Background image */}
-                  <div className="absolute inset-0 -z-20">
-                    <CategoryMedia name={category.name} image={getCategoryImage(category.name)} className="transition duration-700 group-hover:scale-110" />
-                  </div>
+                  {isFetching ? "Loading..." : "Try again"}
+                </button>
+              </div>
+            ) : categories.length === 0 ? (
+              /* EMPTY STATE */
+              <div className="rounded-2xl bg-white py-20 text-center shadow-sm">
+                <LayoutGrid size={45} className="mx-auto text-gray-300" />
 
-                  {/* Dark overlay */}
-                  <div className="absolute inset-0 -z-10 bg-gradient-to-t from-[#10261f]/95 via-[#10261f]/25 to-transparent transition duration-500 group-hover:from-[#10261f]/90" />
+                <h3 className="mt-4 text-xl font-semibold text-[#10261f]">
+                  No categories available
+                </h3>
 
-                  {/* Card content */}
-                  <div className="flex w-full items-end justify-between gap-4 p-6 sm:p-7">
-                    <div>
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-[#b8e3d5]">
-                        ELYORA COLLECTION
-                      </p>
-
-                      <h3 className="mt-3 text-2xl font-semibold capitalize text-white sm:text-3xl">
-                        {category.name}
-                      </h3>
-
-                      <p className="mt-2 text-xs text-white/75">
-                        Explore collection
-                      </p>
+                <p className="mt-2 text-sm text-gray-500">
+                  Please check back later.
+                </p>
+              </div>
+            ) : (
+              /* CATEGORY CARDS */
+              <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
+                {categories.map((category, index) => (
+                  <Link
+                    key={category.id}
+                    onPointerEnter={() => setActiveId(category.id)}
+                    onFocus={() => setActiveId(category.id)}
+                    to={`/products?category=${category.id}`}
+                    className="group relative isolate flex aspect-[4/3] w-full items-end overflow-hidden rounded-2xl bg-[#10261f] shadow-sm transition duration-500 hover:-translate-y-1 hover:shadow-2xl"
+                    style={{
+                      animation: `categoryEnter 700ms ease-out ${index * 100}ms both`,
+                    }}
+                  >
+                    {/* BACKGROUND IMAGE */}
+                    <div className="absolute inset-0 -z-20">
+                      <CategoryMedia
+                        name={category.name}
+                        image={getCategoryImage(category.name)}
+                        className="transition duration-700 group-hover:scale-110"
+                      />
                     </div>
 
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/50 bg-white/10 text-white backdrop-blur-sm transition duration-300 group-hover:rotate-45 group-hover:border-[#b8e3d5] group-hover:bg-[#b8e3d5] group-hover:text-[#10261f]">
-                      <ArrowUpRight size={21} />
-                    </span>
-                  </div>
-                </Link>
-              ))}
-            </div>
-          )}
+                    {/* DARK OVERLAY */}
+                    <div className="absolute inset-0 -z-10 bg-gradient-to-t from-[#10261f]/95 via-[#10261f]/25 to-transparent transition duration-500 group-hover:from-[#10261f]/90" />
+
+                    {/* CARD CONTENT */}
+                    <div className="flex w-full items-end justify-between gap-4 p-6 sm:p-7">
+                      <div>
+                        <p className="text-[10px] font-semibold uppercase tracking-[0.25em] text-[#b8e3d5]">
+                          ELYORA COLLECTION
+                        </p>
+
+                        <h3 className="mt-3 text-2xl font-semibold capitalize text-white sm:text-3xl">
+                          {category.name}
+                        </h3>
+
+                        <p className="mt-2 text-xs text-white/75">
+                          Explore collection
+                        </p>
+                      </div>
+
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full border border-white/50 bg-white/10 text-white backdrop-blur-sm transition duration-300 group-hover:rotate-45 group-hover:border-[#b8e3d5] group-hover:bg-[#b8e3d5] group-hover:text-[#10261f]">
+                        <ArrowUpRight size={21} />
+                      </span>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            )}
           </div>
         </section>
 

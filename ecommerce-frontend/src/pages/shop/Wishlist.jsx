@@ -1,5 +1,5 @@
 import PageBanner from "../../components/PageBanner";
-import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   Heart,
@@ -11,6 +11,7 @@ import {
 } from "lucide-react";
 
 import Navbar from "../../components/Navbar";
+import CartDrawer from "../../components/CartDrawer";
 import API from "../../api/axios";
 
 const getList = (response) =>
@@ -22,8 +23,10 @@ const getLoggedInUserId = () => {
     if (!token) return null;
 
     const payload = token.split(".")[1];
+    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+
     const decoded = JSON.parse(
-      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
+      atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
     );
 
     return Number(decoded.user_id);
@@ -39,148 +42,268 @@ const getImageUrl = (path) => {
   return `${API.defaults.baseURL}${path.replace(/^\/+/, "")}`;
 };
 
+// ==========================================
+// FETCH WISHLIST DATA
+// ==========================================
+
+const fetchWishlist = async () => {
+  const [
+    wishlistRes,
+    itemsRes,
+    productsRes,
+    imagesRes,
+    variantsRes,
+    inventoryRes,
+  ] = await Promise.all([
+    API.get("wishlists/"),
+    API.get("wishlist-items/"),
+    API.get("products/"),
+    API.get("product-images/"),
+    API.get("product-variants/"),
+    API.get("inventory/"),
+  ]);
+
+  const wishlists = getList(wishlistRes);
+  const items = getList(itemsRes);
+  const products = getList(productsRes);
+  const images = getList(imagesRes);
+  const variants = getList(variantsRes);
+  const inventory = getList(inventoryRes);
+
+  const userId = getLoggedInUserId();
+
+  const currentWishlist =
+    wishlists.find((wishlist) => Number(wishlist.user) === userId) ||
+    (wishlists.length === 1 ? wishlists[0] : null);
+
+  if (!currentWishlist) return [];
+
+  const currentItems = items.filter(
+    (item) => Number(item.wishlist) === Number(currentWishlist.id),
+  );
+
+  const mappedItems = currentItems
+    .map((item) => {
+      const productId = Number(item.product);
+
+      const product = products.find((p) => Number(p.id) === productId);
+
+      const variant = variants.find(
+        (v) => Number(v.id) === Number(item.variant),
+      );
+
+      const resolvedProduct =
+        product ||
+        products.find((p) => Number(p.id) === Number(variant?.product));
+
+      const image = images.find(
+        (img) => Number(img.product) === Number(resolvedProduct?.id),
+      );
+
+      const productVariants = variants.filter(
+        (v) => Number(v.product) === Number(resolvedProduct?.id),
+      );
+
+      const availableVariant = productVariants.find((v) => {
+        const stockRecord = inventory.find(
+          (stock) => Number(stock.variant) === Number(v.id),
+        );
+
+        return stockRecord && Number(stockRecord.stock_quantity) > 0;
+      });
+
+      return {
+        ...item,
+        variantData: variant || availableVariant || null,
+        productData: resolvedProduct || null,
+        image: image?.image || "",
+        availableVariant: availableVariant || null,
+      };
+    })
+    .filter((item) => item.productData);
+
+  return mappedItems;
+};
+
+// ==========================================
+// WISHLIST COMPONENT
+// ==========================================
+
 function Wishlist() {
-  const [wishlistItems, setWishlistItems] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [removingId, setRemovingId] = useState(null);
-  const [addingId, setAddingId] = useState(null);
+  const queryClient = useQueryClient();
+
+  // ==========================================
+  // LOCAL STATE
+  // ==========================================
+
   const [message, setMessage] = useState("");
 
-  const fetchWishlist = async () => {
-    setLoading(true);
-    setError("");
+  // ==========================================
+  // WISHLIST QUERY
+  // ==========================================
 
-    try {
-      const [
-        wishlistRes,
-        itemsRes,
-        productsRes,
-        imagesRes,
-        variantsRes,
-        inventoryRes,
-      ] = await Promise.all([
-        API.get("wishlists/"),
-        API.get("wishlist-items/"),
-        API.get("products/"),
-        API.get("product-images/"),
-        API.get("product-variants/"),
-        API.get("inventory/"),
-      ]);
+  const {
+    data: wishlistItems = [],
+    isPending: loading,
+    isError,
+    error,
+    refetch,
+    isFetching,
+  } = useQuery({
+    queryKey: ["wishlist-page"],
+    queryFn: fetchWishlist,
+    staleTime: 1000 * 60 * 2,
+  });
 
-      const wishlists = getList(wishlistRes);
-      const items = getList(itemsRes);
-      const products = getList(productsRes);
-      const images = getList(imagesRes);
-      const variants = getList(variantsRes);
-      const inventory = getList(inventoryRes);
+  // ==========================================
+  // REMOVE WISHLIST MUTATION
+  // ==========================================
 
-      const userId = getLoggedInUserId();
-
-      const currentWishlist =
-        wishlists.find((wishlist) => Number(wishlist.user) === userId) ||
-        wishlists[0];
-
-      if (!currentWishlist) {
-        setWishlistItems([]);
-        return;
-      }
-
-      const currentItems = items.filter(
-        (item) => Number(item.wishlist) === Number(currentWishlist.id),
-      );
-
-      const mappedItems = currentItems
-        .map((item) => {
-          // Wishlist API stores the product ID directly.
-          const productId = Number(item.product);
-
-          const product = products.find((p) => Number(p.id) === productId);
-
-          // Keep variant mapping as a fallback for older wishlist records.
-          const variant = variants.find(
-            (v) => Number(v.id) === Number(item.variant),
-          );
-
-          const resolvedProduct =
-            product ||
-            products.find((p) => Number(p.id) === Number(variant?.product));
-
-          const image = images.find(
-            (img) => Number(img.product) === Number(resolvedProduct?.id),
-          );
-
-          const productVariants = variants.filter(
-            (v) => Number(v.product) === Number(resolvedProduct?.id),
-          );
-
-          const availableVariant = productVariants.find((v) => {
-            const stockRecord = inventory.find(
-              (stock) => Number(stock.variant) === Number(v.id),
-            );
-
-            return stockRecord && Number(stockRecord.stock_quantity) > 0;
-          });
-
-          return {
-            ...item,
-            variantData: variant || availableVariant || null,
-            productData: resolvedProduct || null,
-            image: image?.image || "",
-            availableVariant: availableVariant || null,
-          };
-        })
-        .filter((item) => item.productData);
-
-      setWishlistItems(mappedItems);
-    } catch (err) {
-      console.error("Wishlist Fetch Error:", err.response?.data || err);
-
-      setError(
-        err.response?.data?.detail ||
-          "Unable to load your wishlist. Please try again.",
-      );
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  useEffect(() => {
-    fetchWishlist();
-  }, []);
-
-  const removeItem = async (itemId) => {
-    if (removingId !== null || addingId !== null) return;
-
-    setRemovingId(itemId);
-    setMessage("");
-
-    try {
+  const removeMutation = useMutation({
+    mutationFn: async (itemId) => {
       await API.delete(`wishlist-items/${itemId}/`);
+      return itemId;
+    },
 
-      setWishlistItems((previous) =>
+    onMutate: async (itemId) => {
+      await queryClient.cancelQueries({
+        queryKey: ["wishlist-page"],
+      });
+
+      const previousItems = queryClient.getQueryData(["wishlist-page"]);
+
+      queryClient.setQueryData(["wishlist-page"], (previous = []) =>
         previous.filter((item) => Number(item.id) !== Number(itemId)),
       );
 
-      setMessage("Product removed from your wishlist.");
-    } catch (err) {
+      return { previousItems };
+    },
+
+    onError: (err, itemId, context) => {
+      if (context?.previousItems) {
+        queryClient.setQueryData(["wishlist-page"], context.previousItems);
+      }
+
       console.error("Remove Wishlist Error:", err.response?.data || err);
 
       setMessage(
         err.response?.data?.detail || "Unable to remove this product.",
       );
-    } finally {
-      setRemovingId(null);
+    },
+
+    onSuccess: () => {
+      setMessage("Product removed from your wishlist.");
+    },
+
+    onSettled: () => {
+      queryClient.invalidateQueries({
+        queryKey: ["wishlist-page"],
+      });
+
+      queryClient.invalidateQueries({
+        queryKey: ["products-wishlist"],
+      });
+    },
+  });
+
+  // ==========================================
+  // ADD TO CART MUTATION
+  // ==========================================
+
+  const addToCartMutation = useMutation({
+    mutationFn: async ({ variantId }) => {
+      const cartResponse = await API.get("carts/");
+      const carts = getList(cartResponse);
+      const userId = getLoggedInUserId();
+
+      let cart =
+        carts.find((currentCart) => Number(currentCart.user) === userId) ||
+        (carts.length === 1 ? carts[0] : null);
+
+      if (!cart) {
+        if (carts.length > 0) {
+          throw new Error(
+            "Unable to identify your cart. Please log out and log in again.",
+          );
+        }
+
+        const createResponse = await API.post("carts/", {});
+        cart = createResponse.data;
+      }
+
+      if (!cart?.id) {
+        throw new Error("Your cart could not be identified.");
+      }
+
+      return API.post("cart-items/", {
+        cart: cart.id,
+        variant: variantId,
+        quantity: 1,
+      });
+    },
+
+    onSuccess: async (_, variables) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["cart-page"],
+      });
+
+      await queryClient.invalidateQueries({
+        queryKey: ["checkout-data"],
+      });
+
+      window.dispatchEvent(
+        new CustomEvent("cartUpdated", {
+          detail: { open: true },
+        }),
+      );
+
+      setMessage(`${variables.productName} added to your cart!`);
+    },
+
+    onError: (err) => {
+      console.error("Add to Cart Error:", err.response?.data || err);
+
+      const apiError = err.response?.data;
+
+      const errorMessage =
+        apiError?.detail ||
+        apiError?.message ||
+        (typeof apiError === "object" && apiError !== null
+          ? Object.values(apiError).flat().join(" ")
+          : null) ||
+        err.message ||
+        "Unable to add this product to your cart.";
+
+      setMessage(errorMessage);
+    },
+  });
+
+  // ==========================================
+  // REMOVE HANDLER
+  // ==========================================
+
+  const removeItem = (itemId) => {
+    if (removeMutation.isPending || addToCartMutation.isPending) {
+      return;
     }
+
+    setMessage("");
+    removeMutation.mutate(itemId);
   };
 
-  const addToCart = async (item) => {
+  // ==========================================
+  // ADD TO CART HANDLER
+  // ==========================================
+
+  const addToCart = (item) => {
     if (!localStorage.getItem("access")) {
       setMessage("Please log in to add products to your cart.");
       return;
     }
 
-    if (addingId !== null || removingId !== null) return;
+    if (addToCartMutation.isPending || removeMutation.isPending) {
+      return;
+    }
 
     const variant = item.availableVariant;
 
@@ -189,59 +312,40 @@ function Wishlist() {
       return;
     }
 
-    setAddingId(item.id);
     setMessage("");
 
-    try {
-      const cartRes = await API.get("carts/");
-      const carts = getList(cartRes);
-      const userId = getLoggedInUserId();
-
-      let cart =
-        carts.find((currentCart) => Number(currentCart.user) === userId) ||
-        carts[0];
-
-      if (!cart) {
-        const createResponse = await API.post("carts/", {});
-        cart = createResponse.data;
-      }
-
-      await API.post("cart-items/", {
-        cart: cart.id,
-        variant: variant.id,
-        quantity: 1,
-      });
-
-      window.dispatchEvent(new Event("cartUpdated"));
-
-      setMessage(`${item.productData.name} added to your cart!`);
-    } catch (err) {
-      console.error("Add to Cart Error:", err.response?.data || err);
-
-      setMessage(
-        err.response?.data?.detail ||
-          "Unable to add this product to your cart.",
-      );
-    } finally {
-      setAddingId(null);
-    }
+    addToCartMutation.mutate({
+      itemId: item.id,
+      variantId: variant.id,
+      productName: item.productData.name,
+    });
   };
+
+  // ==========================================
+  // MAIN UI
+  // ==========================================
 
   return (
     <div className="min-h-screen bg-[#f8faf8]">
-      <Navbar /><PageBanner />
+      <Navbar />
+      <CartDrawer />
+      <PageBanner />
+
+      {/* Hero */}
 
       <section className="bg-[#10261f] px-6 py-14 md:py-20">
         <div className="mx-auto max-w-7xl">
           <div className="flex items-center gap-3 text-[#b8e3d5]">
             <Heart size={19} />
+
             <span className="text-xs font-semibold uppercase tracking-[0.3em]">
               Your favourites
             </span>
           </div>
 
           <h1 className="mt-5 text-4xl font-medium tracking-tight text-white md:text-6xl">
-            Your Wishlist<span className="text-[#b8e3d5]">.</span>
+            Your Wishlist
+            <span className="text-[#b8e3d5]">.</span>
           </h1>
 
           <p className="mt-5 max-w-xl text-sm leading-7 text-white/65 md:text-base">
@@ -256,6 +360,8 @@ function Wishlist() {
         </div>
       </section>
 
+      {/* Wishlist content */}
+
       <main className="mx-auto max-w-7xl px-6 py-12 md:px-12 lg:px-20 md:py-16">
         {message && (
           <div className="mb-6 rounded-xl border border-[#dfe5d6] bg-white px-5 py-4 text-sm text-[#1f5c46]">
@@ -263,11 +369,15 @@ function Wishlist() {
           </div>
         )}
 
+        {/* Loading */}
+
         {loading ? (
           <div className="flex min-h-[300px] items-center justify-center">
             <LoaderCircle className="animate-spin text-[#1f5c46]" size={35} />
           </div>
-        ) : error ? (
+        ) : isError ? (
+          /* Error */
+
           <div className="rounded-3xl bg-white px-6 py-20 text-center">
             <Heart size={40} className="mx-auto text-gray-300" />
 
@@ -275,17 +385,28 @@ function Wishlist() {
               Something went wrong
             </h2>
 
-            <p className="mt-2 text-sm text-gray-500">{error}</p>
+            <p className="mt-2 text-sm text-gray-500">
+              {error?.response?.data?.detail ||
+                error?.message ||
+                "Unable to load your wishlist. Please try again."}
+            </p>
 
             <button
-              onClick={fetchWishlist}
-              className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#10261f] px-6 py-3 text-sm font-semibold text-white"
+              type="button"
+              onClick={() => refetch()}
+              disabled={isFetching}
+              className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#10261f] px-6 py-3 text-sm font-semibold text-white disabled:opacity-50"
             >
-              <RefreshCw size={16} />
+              <RefreshCw
+                size={16}
+                className={isFetching ? "animate-spin" : ""}
+              />
               Try again
             </button>
           </div>
         ) : wishlistItems.length === 0 ? (
+          /* Empty wishlist */
+
           <div className="rounded-3xl border border-[#dfe5d6] bg-white px-6 py-20 text-center">
             <div className="mx-auto flex h-20 w-20 items-center justify-center rounded-full bg-[#f4efe4]">
               <Heart size={34} className="text-[#1f5c46]" />
@@ -309,12 +430,15 @@ function Wishlist() {
             </Link>
           </div>
         ) : (
+          /* Wishlist products */
+
           <>
             <div className="mb-8 flex items-center justify-between">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-[0.25em] text-[#1f5c46]">
                   Saved for later
                 </p>
+
                 <h2 className="mt-2 text-2xl font-semibold text-[#10261f]">
                   Your favourite finds
                 </h2>
@@ -333,11 +457,22 @@ function Wishlist() {
               {wishlistItems.map((item) => {
                 const product = item.productData;
 
+                const isAddingThisItem =
+                  addToCartMutation.isPending &&
+                  Number(addToCartMutation.variables?.itemId) ===
+                    Number(item.id);
+
+                const isRemovingThisItem =
+                  removeMutation.isPending &&
+                  Number(removeMutation.variables) === Number(item.id);
+
                 return (
                   <div
                     key={item.id}
                     className="group overflow-hidden rounded-2xl border border-[#dfe5d6] bg-white transition hover:-translate-y-1 hover:shadow-xl"
                   >
+                    {/* Product image */}
+
                     <Link
                       to={`/products/${product.id}`}
                       className="relative flex h-64 items-center justify-center overflow-hidden bg-[#f4efe4]"
@@ -346,6 +481,7 @@ function Wishlist() {
                         <img
                           src={getImageUrl(item.image)}
                           alt={product.name}
+                          loading="lazy"
                           className="h-full w-full object-contain p-7 transition duration-500 group-hover:scale-110"
                         />
                       ) : (
@@ -356,6 +492,8 @@ function Wishlist() {
                         <Heart size={17} fill="currentColor" />
                       </span>
                     </Link>
+
+                    {/* Product details */}
 
                     <div className="p-5">
                       <h3 className="truncate text-lg font-semibold text-[#10261f]">
@@ -379,31 +517,39 @@ function Wishlist() {
                         </p>
                       )}
 
+                      {/* Actions */}
+
                       <div className="mt-5 flex gap-2">
                         <button
+                          type="button"
                           onClick={() => addToCart(item)}
                           disabled={
-                            addingId !== null ||
-                            removingId !== null ||
+                            addToCartMutation.isPending ||
+                            removeMutation.isPending ||
                             !item.availableVariant
                           }
                           className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#10261f] px-3 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46] disabled:cursor-not-allowed disabled:opacity-50"
                         >
-                          {addingId === item.id ? (
+                          {isAddingThisItem ? (
                             <LoaderCircle size={16} className="animate-spin" />
                           ) : (
                             <ShoppingBag size={16} />
                           )}
-                          Add to Cart
+
+                          {isAddingThisItem ? "Adding..." : "Add to Cart"}
                         </button>
 
                         <button
+                          type="button"
                           onClick={() => removeItem(item.id)}
-                          disabled={removingId !== null || addingId !== null}
+                          disabled={
+                            removeMutation.isPending ||
+                            addToCartMutation.isPending
+                          }
                           aria-label="Remove from wishlist"
                           className="flex h-11 w-11 items-center justify-center rounded-xl border border-red-100 text-red-500 transition hover:bg-red-50 disabled:opacity-50"
                         >
-                          {removingId === item.id ? (
+                          {isRemovingThisItem ? (
                             <LoaderCircle size={17} className="animate-spin" />
                           ) : (
                             <Trash2 size={17} />
@@ -425,10 +571,13 @@ function Wishlist() {
         )}
       </main>
 
+      {/* Bottom banner */}
+
       <section className="bg-[#10261f] px-6 py-12 text-center">
         <p className="text-xs font-semibold uppercase tracking-[0.3em] text-[#b8e3d5]">
           THE ELYORA EXPERIENCE
         </p>
+
         <h2 className="mt-3 font-serif text-2xl italic text-white md:text-3xl">
           Keep what you love, close.
         </h2>

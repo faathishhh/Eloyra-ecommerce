@@ -1,59 +1,107 @@
-import { useState } from "react";
+
 import { Link, useNavigate } from "react-router-dom";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useMutation } from "@tanstack/react-query";
+
 import {
   Mail,
   ArrowRight,
   ArrowLeft,
-  CheckCircle,
   Loader2,
 } from "lucide-react";
+
 import AuthLayout from "../../components/AuthLayout";
 import API from "../../api/axios";
+
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+
+// 1. Zod validation schema
+const forgotPasswordSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .min(1, "Please enter your email address.")
+    .email("Please enter a valid email address."),
+});
 
 function ForgotPassword() {
   const navigate = useNavigate();
 
-  const [email, setEmail] = useState("");
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState("");
-  const [loading, setLoading] = useState(false);
+  // 2. React Hook Form
+  const {
+    register,
+    handleSubmit,
+    setError,
+    formState: { errors },
+  } = useForm({
+    resolver: zodResolver(forgotPasswordSchema),
+    defaultValues: {
+      email: "",
+    },
+  });
 
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    setError("");
-    setSuccess("");
-
-    if (!email.trim()) {
-      setError("Please enter your email address.");
-      return;
-    }
-
-    try {
-      setLoading(true);
-
-      await API.post("forgot-password/", {
-        email: email.trim(),
+  // 3. TanStack Query mutation
+  const forgotPasswordMutation = useMutation({
+    mutationFn: async (formData) => {
+      const response = await API.post("forgot-password/", {
+        email: formData.email,
       });
 
-      setSuccess("OTP has been sent to your email address.");
+      return {
+        data: response.data,
+        email: formData.email,
+      };
+    },
 
-      // Keep email available for the OTP verification page
+    onSuccess: ({ email }) => {
+      // Navigate to OTP verification page
       navigate("/verify-otp", {
-        state: { email: email.trim() },
+        state: { email },
       });
-    } catch (error) {
+    },
+
+    onError: (error) => {
+      console.error(
+        "Forgot password error:",
+        error.response?.data || error,
+      );
+
       const data = error.response?.data;
 
-      setError(
+      const emailError = data?.email?.[0];
+
+      if (emailError) {
+        setError("email", {
+          type: "server",
+          message: emailError,
+        });
+      }
+
+      const serverMessage =
         data?.detail ||
-          data?.email?.[0] ||
-          data?.message ||
-          "Unable to send OTP. Please try again.",
-      );
-    } finally {
-      setLoading(false);
-    }
+        data?.message ||
+        (!emailError
+          ? "Unable to send OTP. Please try again."
+          : "");
+
+      if (serverMessage) {
+        setError("root.server", {
+          type: "server",
+          message: serverMessage,
+        });
+      }
+    },
+  });
+
+  const loading = forgotPasswordMutation.isPending;
+
+  // 4. Submit form
+  const onSubmit = (formData) => {
+    forgotPasswordMutation.mutate(formData);
   };
 
   return (
@@ -70,47 +118,54 @@ function ForgotPassword() {
         </Link>
       }
     >
-      <form onSubmit={handleSubmit} className="space-y-5">
+      <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
+
+        {/* EMAIL */}
+
         <div>
-          <label className="block text-sm font-semibold text-[#10261f] mb-2">
+          <Label
+            htmlFor="email"
+            className="block text-sm font-semibold text-[#10261f] mb-2"
+          >
             Email Address
-          </label>
+          </Label>
 
           <div className="relative">
             <Mail
               size={19}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400"
+              className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 z-10"
             />
 
-            <input
+            <Input
+              id="email"
               type="email"
-              name="email"
               placeholder="Enter your registered email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-              required
-              className="w-full pl-12 pr-4 py-3.5 border border-gray-200 rounded-xl outline-none focus:border-[#1f5c46] focus:ring-2 focus:ring-[#1f5c46]/10 transition text-sm"
+              {...register("email")}
+              className="w-full h-auto pl-12 pr-4 py-3.5 border border-gray-200 rounded-xl outline-none focus-visible:border-[#1f5c46] focus-visible:ring-2 focus-visible:ring-[#1f5c46]/10 transition text-sm"
             />
           </div>
+
+          {errors.email && (
+            <p className="text-red-500 text-xs mt-1">
+              {errors.email.message}
+            </p>
+          )}
         </div>
 
-        {error && (
+        {/* SERVER ERROR */}
+
+        {errors.root?.server?.message && (
           <div className="bg-red-50 border border-red-100 text-red-600 text-sm p-3 rounded-xl">
-            {error}
+            {errors.root.server.message}
           </div>
         )}
 
-        {success && (
-          <div className="bg-emerald-50 border border-emerald-100 text-emerald-700 text-sm p-3 rounded-xl flex items-center gap-2">
-            <CheckCircle size={18} />
-            {success}
-          </div>
-        )}
+        {/* SUBMIT */}
 
-        <button
+        <Button
           type="submit"
           disabled={loading}
-          className="w-full bg-[#10261f] hover:bg-[#10261f] disabled:opacity-60 text-white py-3.5 rounded-xl font-semibold flex items-center justify-center gap-2 transition shadow-lg shadow-[#10261f]/10"
+          className="w-full h-auto bg-[#10261f] hover:bg-[#1f5c46] disabled:opacity-60 text-white py-3.5 rounded-xl font-semibold flex items-center justify-center gap-2 transition shadow-lg shadow-[#10261f]/10"
         >
           {loading ? (
             <>
@@ -123,7 +178,7 @@ function ForgotPassword() {
               <ArrowRight size={18} />
             </>
           )}
-        </button>
+        </Button>
       </form>
     </AuthLayout>
   );

@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Heart,
@@ -18,10 +19,17 @@ import {
   Pencil,
   Trash2,
 } from "lucide-react";
+import toast from "react-hot-toast";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
 
 import Navbar from "../../components/Navbar";
 import CartDrawer from "../../components/CartDrawer";
 import API from "../../api/axios";
+
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
 
 const getList = (response) =>
   Array.isArray(response.data) ? response.data : response.data?.results || [];
@@ -29,6 +37,7 @@ const getList = (response) =>
 const getImageUrl = (imagePath) => {
   if (!imagePath) return "";
   if (imagePath.startsWith("http")) return imagePath;
+
   return `${API.defaults.baseURL}${imagePath.replace(/^\/+/, "")}`;
 };
 
@@ -59,183 +68,174 @@ const getUserCart = (carts) => {
   );
 };
 
+// REVIEW VALIDATION
+const reviewSchema = z.object({
+  rating: z.number().min(1).max(5),
+  comment: z.string().trim(),
+});
+
+const reviewDefaultValues = {
+  rating: 5,
+  comment: "",
+};
+
 function ProductDetails() {
   const { id } = useParams();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
 
-  const [product, setProduct] = useState(null);
-  const [images, setImages] = useState([]);
-  const [variants, setVariants] = useState([]);
-  const [inventory, setInventory] = useState([]);
+  const currentUserId = getLoggedInUserId();
 
   const [selectedVariant, setSelectedVariant] = useState(null);
   const [selectedImage, setSelectedImage] = useState(0);
   const [quantity, setQuantity] = useState(1);
 
-  const [loading, setLoading] = useState(true);
-  const [pageError, setPageError] = useState("");
-
-  const [isWishlisted, setIsWishlisted] = useState(false);
-  const [addingToWishlist, setAddingToWishlist] = useState(false);
   const [wishlistMessage, setWishlistMessage] = useState("");
-
-  const [addingToCart, setAddingToCart] = useState(false);
-  const [buyingNow, setBuyingNow] = useState(false);
   const [cartMessage, setCartMessage] = useState("");
   const [cartError, setCartError] = useState(false);
 
-  // ==========================================
-  // REVIEWS AND RATINGS
-  // ==========================================
-
-  const [reviews, setReviews] = useState([]);
-  const [productRating, setProductRating] = useState(null);
-  const [reviewsLoading, setReviewsLoading] = useState(true);
-
-  const [reviewRating, setReviewRating] = useState(5);
-  const [reviewComment, setReviewComment] = useState("");
-
   const [editingReview, setEditingReview] = useState(null);
-  const [submittingReview, setSubmittingReview] = useState(false);
   const [reviewMessage, setReviewMessage] = useState("");
   const [reviewError, setReviewError] = useState(false);
 
-  const currentUserId = getLoggedInUserId();
+  // REVIEW FORM
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setValue,
+    watch,
+    setError,
+    formState: { errors: reviewErrors },
+  } = useForm({
+    resolver: zodResolver(reviewSchema),
+    defaultValues: reviewDefaultValues,
+  });
+
+  const reviewRating = watch("rating");
 
   // ==========================================
-  // LOAD PRODUCT DETAILS
+  // PRODUCT DETAILS QUERY
   // ==========================================
 
-  useEffect(() => {
-    const fetchProductDetails = async () => {
-      setLoading(true);
-      setPageError("");
-      setSelectedImage(0);
-      setSelectedVariant(null);
+  const {
+    data: productData,
+    isPending: loading,
+    error: productQueryError,
+  } = useQuery({
+    queryKey: ["product-details", id],
 
-      try {
-        const [
-          productResponse,
-          imagesResponse,
-          variantsResponse,
-          inventoryResponse,
-        ] = await Promise.all([
-          API.get(`products/${id}/`),
-          API.get("product-images/"),
-          API.get("product-variants/"),
-          API.get("inventory/"),
-        ]);
+    enabled: !!id,
 
-        setProduct(productResponse.data);
+    queryFn: async () => {
+      const [
+        productResponse,
+        imagesResponse,
+        variantsResponse,
+        inventoryResponse,
+      ] = await Promise.all([
+        API.get(`products/${id}/`),
+        API.get("product-images/"),
+        API.get("product-variants/"),
+        API.get("inventory/"),
+      ]);
 
-        setImages(
-          getList(imagesResponse).filter(
-            (image) => Number(image.product) === Number(id),
-          ),
-        );
+      return {
+        product: productResponse.data,
 
-        const productVariants = getList(variantsResponse).filter(
+        images: getList(imagesResponse).filter(
+          (image) => Number(image.product) === Number(id),
+        ),
+
+        variants: getList(variantsResponse).filter(
           (variant) => Number(variant.product) === Number(id),
-        );
+        ),
 
-        setVariants(productVariants);
-        setInventory(getList(inventoryResponse));
+        inventory: getList(inventoryResponse),
+      };
+    },
+  });
 
-        if (productVariants.length > 0) {
-          setSelectedVariant(productVariants[0]);
-        }
-      } catch (error) {
-        console.error("Product details error:", error.response?.data || error);
-        setPageError("Unable to load product details.");
-      } finally {
-        setLoading(false);
-      }
-    };
+  const product = productData?.product || null;
+  const images = productData?.images || [];
+  const variants = productData?.variants || [];
+  const inventory = productData?.inventory || [];
 
-    fetchProductDetails();
-  }, [id]);
-
-  // ==========================================
-  // LOAD WISHLIST STATUS
-  // ==========================================
+  const pageError = productQueryError ? "Unable to load product details." : "";
 
   useEffect(() => {
-    const fetchWishlistStatus = async () => {
-      if (!localStorage.getItem("access")) {
-        setIsWishlisted(false);
-        return;
-      }
-
-      try {
-        const [wishlistResponse, itemsResponse] = await Promise.all([
-          API.get("wishlists/"),
-          API.get("wishlist-items/"),
-        ]);
-
-        const wishlists = getList(wishlistResponse);
-        const items = getList(itemsResponse);
-        const userId = getLoggedInUserId();
-
-        const wishlist =
-          wishlists.find((item) => Number(item.user) === userId) ||
-          (wishlists.length === 1 ? wishlists[0] : null);
-
-        if (!wishlist) {
-          setIsWishlisted(false);
-          return;
-        }
-
-        setIsWishlisted(
-          items.some(
-            (item) =>
-              Number(item.wishlist) === Number(wishlist.id) &&
-              Number(item.product) === Number(id),
-          ),
-        );
-      } catch (error) {
-        console.error("Wishlist status error:", error.response?.data || error);
-      }
-    };
-
-    if (product) fetchWishlistStatus();
-  }, [product, id]);
+    setSelectedImage(0);
+    setSelectedVariant(productData?.variants?.[0] || null);
+    setQuantity(1);
+  }, [id, productData]);
 
   // ==========================================
-  // LOAD REVIEWS AND PRODUCT RATING
+  // WISHLIST STATUS QUERY
   // ==========================================
 
-  useEffect(() => {
-    const fetchReviews = async () => {
-      setReviewsLoading(true);
+  const { data: isWishlisted = false } = useQuery({
+    queryKey: ["product-wishlist-status", id, currentUserId],
 
-      try {
-        const ratingResponse = await API.get("product-ratings/");
-        const ratings = getList(ratingResponse);
+    enabled: !!product && !!id,
 
-        const currentRating = ratings.find(
-          (item) => Number(item.product) === Number(id),
-        );
+    queryFn: async () => {
+      if (!localStorage.getItem("access")) return false;
 
-        setProductRating(currentRating || null);
+      const [wishlistResponse, itemsResponse] = await Promise.all([
+        API.get("wishlists/"),
+        API.get("wishlist-items/"),
+      ]);
 
-        if (localStorage.getItem("access")) {
-          const reviewResponse = await API.get(`reviews/?product=${id}`);
-          setReviews(getList(reviewResponse));
-        } else {
-          setReviews([]);
-        }
-      } catch (error) {
-        console.error(
-          "Review loading error:",
-          error.response?.data || error.message,
-        );
-      } finally {
-        setReviewsLoading(false);
+      const wishlists = getList(wishlistResponse);
+      const items = getList(itemsResponse);
+
+      const wishlist =
+        wishlists.find((item) => Number(item.user) === currentUserId) ||
+        (wishlists.length === 1 ? wishlists[0] : null);
+
+      if (!wishlist) return false;
+
+      return items.some(
+        (item) =>
+          Number(item.wishlist) === Number(wishlist.id) &&
+          Number(item.product) === Number(id),
+      );
+    },
+  });
+
+  // ==========================================
+  // REVIEWS QUERY
+  // ==========================================
+
+  const { data: reviewData, isPending: reviewsLoading } = useQuery({
+    queryKey: ["product-reviews", id],
+
+    enabled: !!product && !!id,
+
+    queryFn: async () => {
+      const ratingResponse = await API.get("product-ratings/");
+      const ratings = getList(ratingResponse);
+
+      const currentRating = ratings.find(
+        (item) => Number(item.product) === Number(id),
+      );
+
+      let productReviews = [];
+
+      if (localStorage.getItem("access")) {
+        const reviewResponse = await API.get(`reviews/?product=${id}`);
+        productReviews = getList(reviewResponse);
       }
-    };
 
-    fetchReviews();
-  }, [id]);
+      return {
+        reviews: productReviews,
+        productRating: currentRating || null,
+      };
+    },
+  });
+
+  const reviews = reviewData?.reviews || [];
+  const productRating = reviewData?.productRating || null;
 
   // ==========================================
   // STOCK
@@ -267,13 +267,13 @@ function ProductDetails() {
   };
 
   // ==========================================
-  // ADD SELECTED PRODUCT TO CART
+  // ADD PRODUCT TO CART
   // ==========================================
 
   const addSelectedProductToCart = async () => {
     if (!localStorage.getItem("access")) {
       navigate("/login");
-      return false;
+      throw new Error("Please log in to continue.");
     }
 
     if (!selectedVariant) {
@@ -317,106 +317,97 @@ function ProductDetails() {
     return response.data;
   };
 
-  // ==========================================
-  // ADD TO CART
-  // ==========================================
+  const handleCartSuccess = () => {
+    queryClient.invalidateQueries({ queryKey: ["cart-page"] });
+    queryClient.invalidateQueries({ queryKey: ["checkout-data"] });
 
-  const handleAddToCart = async () => {
-    if (!localStorage.getItem("access")) {
-      navigate("/login");
-      return;
-    }
+    window.dispatchEvent(
+      new CustomEvent("cartUpdated", {
+        detail: { open: true },
+      }),
+    );
 
-    setAddingToCart(true);
-    setCartMessage("");
     setCartError(false);
-
-    try {
-      await addSelectedProductToCart();
-
-      window.dispatchEvent(
-        new CustomEvent("cartUpdated", {
-          detail: { open: true },
-        }),
-      );
-
-      setCartMessage("Product added to your cart successfully!");
-    } catch (error) {
-      console.error("Add to cart error:", error.response?.data || error);
-
-      const apiError = error.response?.data;
-
-      const message =
-        apiError?.detail ||
-        apiError?.message ||
-        (typeof apiError === "object"
-          ? Object.values(apiError).flat().join(" ")
-          : null) ||
-        error.message ||
-        "Unable to add product to cart.";
-
-      setCartError(true);
-      setCartMessage(message);
-    } finally {
-      setAddingToCart(false);
-    }
+    setCartMessage("Product added to your cart successfully!");
   };
 
+  const handleCartError = (error) => {
+    console.error("Add to cart error:", error.response?.data || error);
+
+    const apiError = error.response?.data;
+
+    const message =
+      apiError?.detail ||
+      apiError?.message ||
+      (typeof apiError === "object" && apiError
+        ? Object.values(apiError).flat().join(" ")
+        : null) ||
+      error.message ||
+      "Unable to add product to cart.";
+
+    setCartError(true);
+    setCartMessage(message);
+  };
+
+  const addToCartMutation = useMutation({
+    mutationFn: addSelectedProductToCart,
+    onSuccess: handleCartSuccess,
+    onError: handleCartError,
+  });
+
   // ==========================================
-  // BUY NOW
+  // BUY NOW MUTATION
   // ==========================================
 
-  const handleBuyNow = async () => {
-    if (!localStorage.getItem("access")) {
-      navigate("/login");
-      return;
-    }
+  const buyNowMutation = useMutation({
+    mutationFn: addSelectedProductToCart,
 
-    setBuyingNow(true);
-    setCartMessage("");
-    setCartError(false);
-
-    try {
-      await addSelectedProductToCart();
+    onSuccess: async () => {
+      queryClient.invalidateQueries({ queryKey: ["cart-page"] });
+      queryClient.invalidateQueries({ queryKey: ["checkout-data"] });
 
       window.dispatchEvent(new Event("cartUpdated"));
 
       navigate("/checkout");
-    } catch (error) {
-      console.error("Buy now error:", error.response?.data || error);
+    },
 
-      const apiError = error.response?.data;
+    onError: handleCartError,
+  });
 
-      const message =
-        apiError?.detail ||
-        apiError?.message ||
-        (typeof apiError === "object"
-          ? Object.values(apiError).flat().join(" ")
-          : null) ||
-        error.message ||
-        "Unable to proceed. Please try again.";
-
-      setCartError(true);
-      setCartMessage(message);
-    } finally {
-      setBuyingNow(false);
-    }
-  };
-
-  // ==========================================
-  // WISHLIST
-  // ==========================================
-
-  const handleWishlist = async () => {
+  const handleAddToCart = () => {
     if (!localStorage.getItem("access")) {
       navigate("/login");
       return;
     }
 
-    setAddingToWishlist(true);
-    setWishlistMessage("");
+    setCartMessage("");
+    setCartError(false);
 
-    try {
+    addToCartMutation.mutate();
+  };
+
+  const handleBuyNow = () => {
+    if (!localStorage.getItem("access")) {
+      navigate("/login");
+      return;
+    }
+
+    setCartMessage("");
+    setCartError(false);
+
+    buyNowMutation.mutate();
+  };
+
+  // ==========================================
+  // WISHLIST MUTATION
+  // ==========================================
+
+  const wishlistMutation = useMutation({
+    mutationFn: async () => {
+      if (!localStorage.getItem("access")) {
+        throw new Error("Please log in to update your wishlist.");
+      }
+
       const [wishlistResponse, itemsResponse] = await Promise.all([
         API.get("wishlists/"),
         API.get("wishlist-items/"),
@@ -446,110 +437,158 @@ function ProductDetails() {
           existingItems.map((item) => API.delete(`wishlist-items/${item.id}/`)),
         );
 
-        setIsWishlisted(false);
-        setWishlistMessage("Removed from your wishlist.");
-      } else {
-        await API.post("wishlist-items/", {
-          wishlist: wishlist.id,
-          product: Number(id),
-        });
-
-        setIsWishlisted(true);
-        setWishlistMessage("Added to your wishlist!");
+        return "Removed from your wishlist.";
       }
-    } catch (error) {
+
+      await API.post("wishlist-items/", {
+        wishlist: wishlist.id,
+        product: Number(id),
+      });
+
+      return "Added to your wishlist!";
+    },
+
+    onSuccess: async (message) => {
+      await queryClient.invalidateQueries({
+        queryKey: ["product-wishlist-status", id],
+      });
+
+      await queryClient.invalidateQueries({
+        queryKey: ["wishlist"],
+      });
+
+      setWishlistMessage(message);
+      toast.success(message);
+    },
+
+    onError: (error) => {
       console.error("Wishlist error:", error.response?.data || error);
 
-      setWishlistMessage(
+      const message =
         error.response?.data?.detail ||
-          "Unable to update wishlist. Please try again.",
-      );
-    } finally {
-      setAddingToWishlist(false);
-    }
-  };
+        error.message ||
+        "Unable to update wishlist. Please try again.";
 
-  // ==========================================
-  // REVIEW FUNCTIONS
-  // ==========================================
+      setWishlistMessage(message);
+      toast.error(message);
+    },
+  });
 
-  const refreshReviews = async () => {
-    const [reviewResponse, ratingResponse] = await Promise.all([
-      API.get(`reviews/?product=${id}`),
-      API.get("product-ratings/"),
-    ]);
-
-    setReviews(getList(reviewResponse));
-
-    const ratings = getList(ratingResponse);
-
-    const currentRating = ratings.find(
-      (item) => Number(item.product) === Number(id),
-    );
-
-    setProductRating(currentRating || null);
-  };
-
-  const handleReviewSubmit = async (e) => {
-    e.preventDefault();
-
+  const handleWishlist = () => {
     if (!localStorage.getItem("access")) {
       navigate("/login");
       return;
     }
 
-    setSubmittingReview(true);
-    setReviewError(false);
-    setReviewMessage("");
+    setWishlistMessage("");
+    wishlistMutation.mutate();
+  };
 
-    try {
+  // ==========================================
+  // REVIEW MUTATIONS
+  // ==========================================
+
+  const refreshReviews = async () => {
+    await queryClient.invalidateQueries({
+      queryKey: ["product-reviews", id],
+    });
+  };
+
+  const reviewMutation = useMutation({
+    mutationFn: async (formData) => {
       const payload = {
         product: Number(id),
-        rating: Number(reviewRating),
-        comment: reviewComment.trim(),
+        rating: Number(formData.rating),
+        comment: formData.comment.trim(),
       };
 
       if (editingReview) {
-        await API.patch(`reviews/${editingReview.id}/`, payload);
-      } else {
-        await API.post("reviews/", payload);
+        const response = await API.patch(
+          `reviews/${editingReview.id}/`,
+          payload,
+        );
+
+        return {
+          data: response.data,
+          message: "Your review was updated successfully.",
+        };
       }
 
-      setEditingReview(null);
-      setReviewRating(5);
-      setReviewComment("");
+      const response = await API.post("reviews/", payload);
 
-      setReviewMessage(
-        editingReview
-          ? "Your review was updated successfully."
-          : "Your review was submitted successfully.",
-      );
+      return {
+        data: response.data,
+        message: "Your review was submitted successfully.",
+      };
+    },
+
+    onSuccess: async (result) => {
+      setEditingReview(null);
+      reset(reviewDefaultValues);
+
+      setReviewMessage(result.message);
+      setReviewError(false);
 
       await refreshReviews();
-    } catch (error) {
-      console.error("Review submission error:", error.response?.data);
+      toast.success(result.message);
+    },
+
+    onError: (error) => {
+      console.error("Review submission error:", error.response?.data || error);
 
       const data = error.response?.data;
+
+      if (data && typeof data === "object" && !data.detail) {
+        Object.entries(data).forEach(([field, messages]) => {
+          if (field === "rating" || field === "comment") {
+            setError(field, {
+              type: "server",
+              message: Array.isArray(messages)
+                ? String(messages[0])
+                : String(messages),
+            });
+          }
+        });
+      }
 
       const message =
         data?.detail ||
         data?.message ||
-        (typeof data === "object"
+        (typeof data === "object" && data
           ? Object.values(data).flat().join(" ")
           : null) ||
         "Unable to submit your review.";
 
       setReviewError(true);
       setReviewMessage(message);
-    } finally {
-      setSubmittingReview(false);
+      toast.error(message);
+    },
+  });
+
+  const handleReviewSubmit = (formData) => {
+    if (!localStorage.getItem("access")) {
+      navigate("/login");
+      return;
     }
+
+    setReviewError(false);
+    setReviewMessage("");
+
+    reviewMutation.mutate(formData);
   };
+
+  // ==========================================
+  // EDIT REVIEW
+  // ==========================================
 
   const handleEditReview = (review) => {
     setEditingReview(review);
-    setReviewRating(Number(review.rating));
-    setReviewComment(review.comment || "");
+
+    reset({
+      rating: Number(review.rating),
+      comment: review.comment || "",
+    });
+
     setReviewMessage("");
 
     document
@@ -557,33 +596,52 @@ function ProductDetails() {
       ?.scrollIntoView({ behavior: "smooth" });
   };
 
-  const handleDeleteReview = async (reviewId) => {
+  // ==========================================
+  // DELETE REVIEW MUTATION
+  // ==========================================
+
+  const deleteReviewMutation = useMutation({
+    mutationFn: async (reviewId) => {
+      await API.delete(`reviews/${reviewId}/`);
+      return reviewId;
+    },
+
+    onSuccess: async () => {
+      await refreshReviews();
+
+      setEditingReview(null);
+      reset(reviewDefaultValues);
+
+      setReviewMessage("Your review was deleted successfully.");
+      setReviewError(false);
+
+      toast.success("Your review was deleted successfully.");
+    },
+
+    onError: (error) => {
+      console.error("Delete review error:", error.response?.data || error);
+
+      const message =
+        error.response?.data?.detail || "Unable to delete your review.";
+
+      setReviewMessage(message);
+      setReviewError(true);
+      toast.error(message);
+    },
+  });
+
+  const handleDeleteReview = (reviewId) => {
     const confirmed = window.confirm(
       "Are you sure you want to delete your review?",
     );
 
     if (!confirmed) return;
 
-    try {
-      await API.delete(`reviews/${reviewId}/`);
-
-      await refreshReviews();
-
-      setEditingReview(null);
-      setReviewMessage("Your review was deleted successfully.");
-      setReviewError(false);
-    } catch (error) {
-      console.error("Delete review error:", error.response?.data);
-
-      setReviewMessage(
-        error.response?.data?.detail || "Unable to delete your review.",
-      );
-
-      setReviewError(true);
-    }
+    deleteReviewMutation.mutate(reviewId);
   };
 
   const averageRating = Number(productRating?.average_rating || 0);
+
   const totalReviews = Number(productRating?.total_reviews || 0);
 
   // ==========================================
@@ -594,6 +652,7 @@ function ProductDetails() {
     return (
       <>
         <Navbar />
+
         <div className="flex min-h-[70vh] items-center justify-center bg-[#f4efe4]">
           <LoaderCircle size={35} className="animate-spin text-[#1f5c46]" />
         </div>
@@ -609,12 +668,15 @@ function ProductDetails() {
     return (
       <>
         <Navbar />
+
         <div className="flex min-h-[70vh] flex-col items-center justify-center bg-[#f4efe4] px-5 text-center">
           <h2 className="text-2xl font-semibold text-[#10261f]">
             Product unavailable
           </h2>
 
-          <p className="mt-3 text-sm text-[#78918b]">{pageError}</p>
+          <p className="mt-3 text-sm text-[#78918b]">
+            {pageError || "This product could not be found."}
+          </p>
 
           <Link
             to="/products"
@@ -642,11 +704,15 @@ function ProductDetails() {
             <Link to="/" className="hover:text-[#1f5c46]">
               Home
             </Link>
+
             <span>/</span>
+
             <Link to="/products" className="hover:text-[#1f5c46]">
               Shop
             </Link>
+
             <span>/</span>
+
             <span className="font-medium text-[#10261f]">{product.name}</span>
           </div>
 
@@ -658,18 +724,12 @@ function ProductDetails() {
             Back to collection
           </Link>
 
-          {/* =====================================
-              PRODUCT DETAILS
-          ===================================== */}
+          {/* PRODUCT DETAILS */}
 
           <div className="grid gap-9 lg:grid-cols-[1.05fr_0.95fr] lg:gap-14">
             {/* PRODUCT GALLERY */}
 
-            {/* PRODUCT GALLERY */}
-
             <section className="w-full min-w-0">
-              {/* MAIN PRODUCT IMAGE */}
-
               <div className="relative aspect-[4/5] w-full max-h-[760px] overflow-hidden rounded-[28px] border border-[#f4efe4] bg-[#f4efe4]">
                 {currentImage ? (
                   <img
@@ -690,11 +750,11 @@ function ProductDetails() {
                 <button
                   type="button"
                   onClick={handleWishlist}
-                  disabled={addingToWishlist}
+                  disabled={wishlistMutation.isPending}
                   aria-label="Toggle wishlist"
                   className="absolute right-5 top-5 flex h-12 w-12 items-center justify-center rounded-full border border-[#f4efe4] bg-white text-[#1f5c46] shadow-sm transition hover:scale-105 hover:text-red-500 disabled:opacity-50"
                 >
-                  {addingToWishlist ? (
+                  {wishlistMutation.isPending ? (
                     <LoaderCircle size={20} className="animate-spin" />
                   ) : (
                     <Heart
@@ -744,7 +804,7 @@ function ProductDetails() {
                 {product.name}
               </h1>
 
-              {/* PRODUCT RATING PREVIEW */}
+              {/* RATING PREVIEW */}
 
               <button
                 type="button"
@@ -971,31 +1031,39 @@ function ProductDetails() {
                 <button
                   type="button"
                   onClick={handleAddToCart}
-                  disabled={!inStock || addingToCart || buyingNow}
+                  disabled={
+                    !inStock ||
+                    addToCartMutation.isPending ||
+                    buyNowMutation.isPending
+                  }
                   className="flex min-h-[56px] items-center justify-center gap-3 rounded-full bg-[#10261f] px-5 text-sm font-semibold text-white shadow-md transition hover:bg-[#1f5c46] disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {addingToCart ? (
+                  {addToCartMutation.isPending ? (
                     <LoaderCircle size={19} className="animate-spin" />
                   ) : (
                     <ShoppingCart size={19} />
                   )}
 
-                  {addingToCart ? "Adding..." : "Add to Cart"}
+                  {addToCartMutation.isPending ? "Adding..." : "Add to Cart"}
                 </button>
 
                 <button
                   type="button"
                   onClick={handleBuyNow}
-                  disabled={!inStock || addingToCart || buyingNow}
+                  disabled={
+                    !inStock ||
+                    addToCartMutation.isPending ||
+                    buyNowMutation.isPending
+                  }
                   className="flex min-h-[56px] items-center justify-center gap-3 rounded-full border-2 border-[#1f5c46] bg-white px-5 text-sm font-bold text-[#1f5c46] transition hover:bg-[#1f5c46] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                 >
-                  {buyingNow ? (
+                  {buyNowMutation.isPending ? (
                     <LoaderCircle size={19} className="animate-spin" />
                   ) : (
                     <Zap size={19} />
                   )}
 
-                  {buyingNow ? "Processing..." : "Buy Now"}
+                  {buyNowMutation.isPending ? "Processing..." : "Buy Now"}
                 </button>
               </div>
 
@@ -1004,10 +1072,10 @@ function ProductDetails() {
               <button
                 type="button"
                 onClick={handleWishlist}
-                disabled={addingToWishlist}
-                className="mt-4 flex w-full items-center justify-center gap-2 rounded-full border border-[#dfe5d6] bg-white py-3.5 text-sm font-semibold text-[#1f5c46] transition hover:border-[#1f5c46] hover:text-[#1f5c46] disabled:opacity-50"
+                disabled={wishlistMutation.isPending}
+                className="mt-4 flex w-full items-center justify-center gap-2 rounded-full border border-[#dfe5d6] bg-white py-3.5 text-sm font-semibold text-[#1f5c46] transition hover:border-[#1f5c46] disabled:opacity-50"
               >
-                {addingToWishlist ? (
+                {wishlistMutation.isPending ? (
                   <LoaderCircle size={18} className="animate-spin" />
                 ) : (
                   <Heart
@@ -1053,9 +1121,7 @@ function ProductDetails() {
             </section>
           </div>
 
-          {/* =====================================
-              CUSTOMER REVIEWS AND RATINGS
-          ===================================== */}
+          {/* CUSTOMER REVIEWS */}
 
           <section
             id="customer-reviews"
@@ -1152,7 +1218,10 @@ function ProductDetails() {
                   </Link>
                 </div>
               ) : (
-                <form onSubmit={handleReviewSubmit} className="mt-7">
+                <form
+                  onSubmit={handleSubmit(handleReviewSubmit)}
+                  className="mt-7"
+                >
                   <label className="text-sm font-semibold text-[#10261f]">
                     Your rating
                   </label>
@@ -1162,7 +1231,12 @@ function ProductDetails() {
                       <button
                         key={star}
                         type="button"
-                        onClick={() => setReviewRating(star)}
+                        onClick={() =>
+                          setValue("rating", star, {
+                            shouldValidate: true,
+                            shouldDirty: true,
+                          })
+                        }
                         className="transition hover:scale-110"
                         aria-label={`Rate ${star} out of 5`}
                       >
@@ -1178,6 +1252,12 @@ function ProductDetails() {
                     ))}
                   </div>
 
+                  {reviewErrors.rating && (
+                    <p className="mt-2 text-xs text-red-600">
+                      {reviewErrors.rating.message}
+                    </p>
+                  )}
+
                   <p className="mt-2 text-xs text-[#82958e]">
                     {reviewRating} out of 5 stars
                   </p>
@@ -1189,14 +1269,19 @@ function ProductDetails() {
                     Your experience (optional)
                   </label>
 
-                  <textarea
+                  <Textarea
                     id="reviewComment"
                     rows={4}
-                    value={reviewComment}
-                    onChange={(e) => setReviewComment(e.target.value)}
+                    {...register("comment")}
                     placeholder="Tell us what you liked about this product..."
-                    className="mt-3 w-full resize-none rounded-2xl border border-[#dfe5d6] bg-[#fbfcfb] p-4 text-sm text-[#10261f] outline-none transition placeholder:text-gray-400 focus:border-[#1f5c46] focus:ring-2 focus:ring-[#1f5c46]/10"
+                    className="mt-3 min-h-28 w-full resize-none rounded-2xl border border-[#dfe5d6] bg-[#fbfcfb] p-4 text-sm text-[#10261f] outline-none transition placeholder:text-gray-400 focus-visible:border-[#1f5c46] focus-visible:ring-[#1f5c46]/10"
                   />
+
+                  {reviewErrors.comment && (
+                    <p className="mt-2 text-xs text-red-600">
+                      {reviewErrors.comment.message}
+                    </p>
+                  )}
 
                   {reviewMessage && (
                     <div
@@ -1211,35 +1296,36 @@ function ProductDetails() {
                   )}
 
                   <div className="mt-5 flex flex-wrap gap-3">
-                    <button
+                    <Button
                       type="submit"
-                      disabled={submittingReview}
+                      disabled={reviewMutation.isPending}
                       className="flex items-center gap-2 rounded-full bg-[#10261f] px-7 py-3.5 text-sm font-semibold text-white transition hover:bg-[#1f5c46] disabled:opacity-50"
                     >
-                      {submittingReview && (
+                      {reviewMutation.isPending && (
                         <LoaderCircle size={17} className="animate-spin" />
                       )}
 
-                      {submittingReview
+                      {reviewMutation.isPending
                         ? "Saving..."
                         : editingReview
                           ? "Update review"
                           : "Submit review"}
-                    </button>
+                    </Button>
 
                     {editingReview && (
-                      <button
+                      <Button
                         type="button"
+                        variant="outline"
                         onClick={() => {
                           setEditingReview(null);
-                          setReviewRating(5);
-                          setReviewComment("");
+                          reset(reviewDefaultValues);
                           setReviewMessage("");
+                          setReviewError(false);
                         }}
                         className="rounded-full border border-[#dfe5d6] px-6 py-3 text-sm font-semibold text-[#1f5c46] hover:bg-[#f4efe4]"
                       >
                         Cancel
-                      </button>
+                      </Button>
                     )}
                   </div>
                 </form>
@@ -1338,23 +1424,33 @@ function ProductDetails() {
 
                           {isOwner && (
                             <div className="flex gap-2">
-                              <button
+                              <Button
                                 type="button"
+                                variant="outline"
                                 onClick={() => handleEditReview(review)}
                                 className="flex items-center gap-1 rounded-lg bg-[#f4efe4] px-3 py-2 text-xs font-semibold text-[#1f5c46] hover:bg-[#dfe5d6]"
                               >
                                 <Pencil size={14} />
                                 Edit
-                              </button>
+                              </Button>
 
-                              <button
+                              <Button
                                 type="button"
+                                variant="outline"
+                                disabled={deleteReviewMutation.isPending}
                                 onClick={() => handleDeleteReview(review.id)}
-                                className="flex items-center gap-1 rounded-lg bg-red-50 px-3 py-2 text-xs font-semibold text-red-500 hover:bg-red-100"
+                                className="flex items-center gap-1 rounded-lg border-red-100 bg-red-50 px-3 py-2 text-xs font-semibold text-red-500 hover:bg-red-100"
                               >
-                                <Trash2 size={14} />
+                                {deleteReviewMutation.isPending ? (
+                                  <LoaderCircle
+                                    size={14}
+                                    className="animate-spin"
+                                  />
+                                ) : (
+                                  <Trash2 size={14} />
+                                )}
                                 Delete
-                              </button>
+                              </Button>
                             </div>
                           )}
                         </div>

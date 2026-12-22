@@ -1,4 +1,8 @@
 import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useForm } from "react-hook-form";
+import { z } from "zod";
+import { zodResolver } from "@hookform/resolvers/zod";
 import toast from "react-hot-toast";
 
 import {
@@ -16,6 +20,11 @@ import {
 import Navbar from "../../components/Navbar";
 import API from "../../api/axios";
 
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Button } from "@/components/ui/button";
+import { Textarea } from "@/components/ui/textarea";
+
 const emptyForm = {
   full_name: "",
   phone: "",
@@ -26,50 +35,173 @@ const emptyForm = {
   country: "India",
 };
 
+// Zod validation
+const addressSchema = z.object({
+  full_name: z.string().trim().min(1, "Full name is required."),
+  phone: z.string().trim().min(1, "Phone number is required."),
+  address_line: z.string().trim().min(1, "Street address is required."),
+  city: z.string().trim().min(1, "City is required."),
+  state: z.string().trim().min(1, "State is required."),
+  pincode: z.string().trim().min(1, "PIN code is required."),
+  country: z.string().trim().min(1, "Country is required."),
+});
+
+// Fetch saved addresses
+const fetchAddresses = async () => {
+  const response = await API.get("addresses/");
+  const data = response.data;
+
+  return Array.isArray(data) ? data : data.results || [];
+};
+
 function Profile() {
-  const [addresses, setAddresses] = useState([]);
-  const [form, setForm] = useState(emptyForm);
+  const queryClient = useQueryClient();
+
   const [editingId, setEditingId] = useState(null);
   const [showForm, setShowForm] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState(null);
 
-  // Fetch saved addresses
-  const fetchAddresses = async () => {
-    try {
-      setLoading(true);
+  // React Hook Form
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    formState: { errors },
+  } = useForm({
+    resolver: zodResolver(addressSchema),
+    defaultValues: emptyForm,
+  });
 
-      const response = await API.get("addresses/");
-      const data = response.data;
+  // TanStack Query: Fetch addresses
+  const {
+    data: addresses = [],
+    isPending: loading,
+    isError,
+    refetch,
+  } = useQuery({
+    queryKey: ["profile-addresses"],
+    queryFn: fetchAddresses,
+    staleTime: 1000 * 60 * 5,
+  });
 
-      setAddresses(Array.isArray(data) ? data : data.results || []);
-    } catch (err) {
-      console.error("Address loading error:", err);
-      toast.error("Unable to load your addresses.");
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  // Show address loading errors
   useEffect(() => {
-    fetchAddresses();
-  }, []);
+    if (isError) {
+      toast.error("Unable to load your addresses.");
+    }
+  }, [isError]);
 
-  // Handle form changes
-  const handleChange = (e) => {
-    const { name, value } = e.target;
+  // Add or update address mutation
+  const saveAddressMutation = useMutation({
+    mutationFn: async ({ id, addressData }) => {
+      if (id) {
+        return API.patch(`addresses/${id}/`, addressData);
+      }
 
-    setForm((prev) => ({
-      ...prev,
-      [name]: value,
-    }));
-  };
+      return API.post("addresses/", addressData);
+    },
+
+    onSuccess: async (_, variables) => {
+      toast.success(
+        variables.id
+          ? "Address updated successfully!"
+          : "Address added successfully!",
+      );
+
+      setShowForm(false);
+      setEditingId(null);
+      reset(emptyForm);
+
+      await queryClient.invalidateQueries({
+        queryKey: ["profile-addresses"],
+      });
+    },
+
+    onError: (err) => {
+      console.error("Address save error:", err);
+
+      const data = err.response?.data;
+
+      const fields = [
+        "full_name",
+        "phone",
+        "address_line",
+        "city",
+        "state",
+        "pincode",
+        "country",
+      ];
+
+      let fieldErrorFound = false;
+
+      if (data && typeof data === "object") {
+        fields.forEach((field) => {
+          if (data[field]) {
+            setError(field, {
+              type: "server",
+              message: Array.isArray(data[field])
+                ? data[field][0]
+                : String(data[field]),
+            });
+
+            fieldErrorFound = true;
+          }
+        });
+      }
+
+      if (fieldErrorFound) {
+        toast.error("Please check your address details.");
+      } else {
+        const firstError =
+          data && typeof data === "object"
+            ? Object.values(data).flat()[0]
+            : null;
+
+        toast.error(
+          data?.detail ||
+            (typeof firstError === "string" ? firstError : null) ||
+            "Unable to save address. Please try again.",
+        );
+      }
+    },
+  });
+
+  // Delete address mutation
+  const deleteAddressMutation = useMutation({
+    mutationFn: async (id) => {
+      await API.delete(`addresses/${id}/`);
+      return id;
+    },
+
+    onSuccess: async (deletedId) => {
+      queryClient.setQueryData(["profile-addresses"], (oldAddresses = []) =>
+        oldAddresses.filter((address) => address.id !== deletedId),
+      );
+
+      toast.success("Address deleted successfully!");
+
+      await queryClient.invalidateQueries({
+        queryKey: ["profile-addresses"],
+      });
+    },
+
+    onError: (error) => {
+      console.error("Delete address error:", error);
+
+      toast.error(
+        error.response?.data?.detail ||
+          "Failed to delete address. Please try again.",
+      );
+    },
+  });
+
+  const saving = saveAddressMutation.isPending;
+  const deletingId = deleteAddressMutation.variables;
 
   // Open add form
   const openAddForm = () => {
     setEditingId(null);
-    setForm({ ...emptyForm });
+    reset(emptyForm);
     setShowForm(true);
   };
 
@@ -77,7 +209,7 @@ function Profile() {
   const openEditForm = (address) => {
     setEditingId(address.id);
 
-    setForm({
+    reset({
       full_name: address.full_name || "",
       phone: address.phone || "",
       address_line: address.address_line || "",
@@ -90,70 +222,58 @@ function Profile() {
     setShowForm(true);
   };
 
+  // Close form
+  const closeForm = () => {
+    setShowForm(false);
+    setEditingId(null);
+    reset(emptyForm);
+  };
+
   // Add or update address
-  const handleSubmit = async (e) => {
-    e.preventDefault();
-
-    try {
-      setSaving(true);
-
-      if (editingId) {
-        await API.patch(`addresses/${editingId}/`, form);
-
-        toast.success("Address updated successfully!");
-      } else {
-        await API.post("addresses/", form);
-
-        toast.success("Address added successfully!");
-      }
-
-      setShowForm(false);
-      setEditingId(null);
-      setForm({ ...emptyForm });
-
-      await fetchAddresses();
-    } catch (err) {
-      console.error("Address save error:", err);
-
-      const data = err.response?.data;
-
-      if (data && typeof data === "object") {
-        const firstError = Object.values(data).flat()[0];
-
-        toast.error(
-          typeof firstError === "string"
-            ? firstError
-            : "Please check your address details.",
-        );
-      } else {
-        toast.error("Unable to save address. Please try again.");
-      }
-    } finally {
-      setSaving(false);
-    }
+  const onSubmit = (formData) => {
+    saveAddressMutation.mutate({
+      id: editingId,
+      addressData: formData,
+    });
   };
 
   // Delete address
-  const handleDelete = async (id) => {
-    try {
-      setDeletingId(id);
-
-      await API.delete(`addresses/${id}/`);
-
-      setAddresses((prev) => prev.filter((address) => address.id !== id));
-
-      toast.success("Address deleted successfully!");
-    } catch (error) {
-      console.error("Delete address error:", error);
-
-      toast.error(
-        error.response?.data?.detail ||
-          "Failed to delete address. Please try again.",
-      );
-    } finally {
-      setDeletingId(null);
-    }
+  const handleDelete = (id) => {
+    deleteAddressMutation.mutate(id);
   };
+
+  const addressFields = [
+    {
+      name: "full_name",
+      label: "Full Name",
+      placeholder: "Enter your full name",
+    },
+    {
+      name: "phone",
+      label: "Phone Number",
+      placeholder: "Enter phone number",
+    },
+    {
+      name: "city",
+      label: "City",
+      placeholder: "Enter city",
+    },
+    {
+      name: "state",
+      label: "State",
+      placeholder: "Enter state",
+    },
+    {
+      name: "pincode",
+      label: "PIN Code",
+      placeholder: "Enter PIN code",
+    },
+    {
+      name: "country",
+      label: "Country",
+      placeholder: "Enter country",
+    },
+  ];
 
   return (
     <div className="min-h-screen bg-[#f4efe4]">
@@ -236,85 +356,68 @@ function Profile() {
 
                   <button
                     type="button"
-                    onClick={() => setShowForm(false)}
+                    onClick={closeForm}
                     className="rounded-full p-2 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
                   >
                     <X size={20} />
                   </button>
                 </div>
 
-                <form onSubmit={handleSubmit}>
+                <form onSubmit={handleSubmit(onSubmit)} noValidate>
                   <div className="grid gap-5 sm:grid-cols-2">
-                    {[
-                      {
-                        name: "full_name",
-                        label: "Full Name",
-                        placeholder: "Enter your full name",
-                      },
-                      {
-                        name: "phone",
-                        label: "Phone Number",
-                        placeholder: "Enter phone number",
-                      },
-                      {
-                        name: "city",
-                        label: "City",
-                        placeholder: "Enter city",
-                      },
-                      {
-                        name: "state",
-                        label: "State",
-                        placeholder: "Enter state",
-                      },
-                      {
-                        name: "pincode",
-                        label: "PIN Code",
-                        placeholder: "Enter PIN code",
-                      },
-                      {
-                        name: "country",
-                        label: "Country",
-                        placeholder: "Enter country",
-                      },
-                    ].map((field) => (
+                    {addressFields.map((field) => (
                       <div key={field.name}>
-                        <label className="mb-2 block text-sm font-semibold text-[#10261f]">
+                        <Label
+                          htmlFor={field.name}
+                          className="mb-2 block text-sm font-semibold text-[#10261f]"
+                        >
                           {field.label}
-                        </label>
+                        </Label>
 
-                        <input
+                        <Input
+                          id={field.name}
                           type="text"
-                          name={field.name}
-                          value={form[field.name]}
-                          onChange={handleChange}
                           placeholder={field.placeholder}
-                          required
-                          className="w-full rounded-xl border border-gray-200 bg-[#f4efe4] px-4 py-3 text-sm text-gray-800 outline-none transition placeholder:text-gray-400 focus:border-[#1f5c46] focus:ring-2 focus:ring-[#1f5c46]/10"
+                          {...register(field.name)}
+                          className="w-full rounded-xl border border-gray-200 bg-[#f4efe4] px-4 py-3 text-sm text-gray-800 placeholder:text-gray-400 focus-visible:border-[#1f5c46] focus-visible:ring-[#1f5c46]/10"
                         />
+
+                        {errors[field.name] && (
+                          <p className="mt-1.5 text-xs text-red-600">
+                            {errors[field.name].message}
+                          </p>
+                        )}
                       </div>
                     ))}
 
                     {/* Street Address */}
                     <div className="sm:col-span-2">
-                      <label className="mb-2 block text-sm font-semibold text-[#10261f]">
+                      <Label
+                        htmlFor="address_line"
+                        className="mb-2 block text-sm font-semibold text-[#10261f]"
+                      >
                         House / Street Address
-                      </label>
+                      </Label>
 
-                      <textarea
-                        name="address_line"
-                        value={form.address_line}
-                        onChange={handleChange}
+                      <Textarea
+                        id="address_line"
                         placeholder="House name, street, landmark..."
                         rows={3}
-                        required
-                        className="w-full resize-none rounded-xl border border-gray-200 bg-[#f4efe4] px-4 py-3 text-sm text-gray-800 outline-none transition placeholder:text-gray-400 focus:border-[#1f5c46] focus:ring-2 focus:ring-[#1f5c46]/10"
+                        {...register("address_line")}
+                        className="w-full resize-none rounded-xl border border-gray-200 bg-[#f4efe4] px-4 py-3 text-sm text-gray-800 placeholder:text-gray-400 focus-visible:border-[#1f5c46] focus-visible:ring-[#1f5c46]/10"
                       />
+
+                      {errors.address_line && (
+                        <p className="mt-1.5 text-xs text-red-600">
+                          {errors.address_line.message}
+                        </p>
+                      )}
                     </div>
                   </div>
 
                   {/* Form Buttons */}
                   <div className="mt-6 flex flex-wrap gap-3">
-                    <button
+                    <Button
                       type="submit"
                       disabled={saving}
                       className="inline-flex items-center gap-2 rounded-full bg-[#10261f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46] disabled:cursor-not-allowed disabled:opacity-60"
@@ -326,11 +429,11 @@ function Profile() {
                       )}
 
                       {saving ? "Saving..." : "Save Address"}
-                    </button>
+                    </Button>
 
                     <button
                       type="button"
-                      onClick={() => setShowForm(false)}
+                      onClick={closeForm}
                       className="rounded-full border border-gray-200 px-6 py-3 text-sm font-semibold text-gray-600 transition hover:bg-gray-50"
                     >
                       Cancel
@@ -347,6 +450,20 @@ function Profile() {
                   className="animate-spin text-[#1f5c46]"
                   size={30}
                 />
+              </div>
+            ) : isError ? (
+              <div className="rounded-2xl border border-gray-100 bg-white px-6 py-14 text-center">
+                <p className="text-sm text-gray-500">
+                  Unable to load your addresses.
+                </p>
+
+                <button
+                  type="button"
+                  onClick={() => refetch()}
+                  className="mt-5 rounded-full bg-[#10261f] px-6 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46]"
+                >
+                  Try Again
+                </button>
               </div>
             ) : addresses.length === 0 ? (
               <div className="rounded-2xl border border-dashed border-[#dfe5d6] bg-white px-6 py-14 text-center">
@@ -425,7 +542,7 @@ function Profile() {
 
                       <button
                         type="button"
-                        disabled={deletingId === address.id}
+                        disabled={deleteAddressMutation.isPending}
                         onClick={() => handleDelete(address.id)}
                         className="inline-flex items-center gap-1.5 text-sm font-semibold text-red-500 hover:text-red-700 disabled:opacity-50"
                       >
