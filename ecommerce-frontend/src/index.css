@@ -1,0 +1,105 @@
+@import url("https://fonts.googleapis.com/css2?family=Bodoni+Moda:ital,opsz,wght@0,6..96,400..600;1,6..96,400&family=Manrope:wght@300..700&display=swap");
+@import "tailwindcss";
+
+:root {
+  font-family: Manrope, system-ui, sans-serif;
+  color: #172f2c;
+  background: #f8faf9;
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html,
+body,
+#root {
+  width: 100%;
+  min-height: 100%;
+}
+
+body {
+  min-width: 320px;
+  min-height: 100vh;
+  background: #f8faf9;
+}
+
+button {
+  cursor: pointer;
+}
+
+@keyframes slideIn {
+  from {
+    transform: translateX(100%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
+@theme {
+  --font-display: "Bodoni Moda", Didot, serif;
+  --color-forest: #10261f;
+  --color-coal: #1b1d1c;
+  --color-ivory: #f4efe4;
+  --color-gold: #c6a96b;
+  --color-sage: #9aab98;
+  --default-transition-duration: 300ms;
+  --default-transition-timing-function: cubic-bezier(.22, 1, .36, 1);
+}
+@keyframes unfold { from { opacity: 0; clip-path: inset(0 0 100% 0); } to { opacity: 1; clip-path: inset(0); } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+@layer base {
+  button, a { transition-property: color, background-color, border-color, scale, translate, opacity, box-shadow; transition-duration: .3s; }
+}
+button:not(:disabled):active { scale: .95; }
+
+header[data-clear] { background: transparent; border-color: transparent; backdrop-filter: none; }
+header[data-clear] > div > div:first-child > a span, header[data-clear] nav a,
+header[data-clear] > div > div:first-child > div:last-child > :is(a, button),
+header[data-clear] > div > div:first-child > div:last-child > div > button { color: #f4efe4; }
+
+/* ───────── ELYORA motion system (presentation only) ───────── */
+html { scroll-behavior: smooth; }
+::selection { background: rgba(198, 169, 107, .4); color: #10261f; }
+:focus-visible { outline: 2px solid #c6a96b; outline-offset: 3px; }
+
+@keyframes elyFade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes elyPanel {
+  from { opacity: 0; translate: 0 28px; scale: .96; }
+  to   { opacity: 1; translate: 0 0;    scale: 1; }
+}
+@keyframes elySide { from { translate: -100% 0; } to { translate: 0 0; } }
+@keyframes elyItem {
+  from { opacity: 0; translate: 0 12px; }
+  to   { opacity: 1; translate: 0 0; }
+}
+
+/* Modals & overlays: backdrop fades, centred dialogs rise in, side sidebars glide in.
+   (The cart drawer and route curtain animate themselves, so they are excluded.) */
+.fixed.inset-0:not([aria-hidden="true"]):not([data-motion]) { animation: elyFade .35s ease both; }
+.fixed.inset-0.items-center.justify-center:not([aria-hidden="true"]):not([data-motion]) > :not(.absolute):not(.fixed) {
+  animation: elyPanel .55s cubic-bezier(.22, 1, .36, 1) .05s both;
+}
+.fixed.inset-0:not([data-motion]) > aside.absolute { animation: elySide .5s cubic-bezier(.22, 1, .36, 1) both; }
+
+/* Staggered children (mobile menu) */
+.stagger > * { animation: elyItem .6s cubic-bezier(.22, 1, .36, 1) both; }
+.stagger > :nth-child(1) { animation-delay: .04s; }
+.stagger > :nth-child(2) { animation-delay: .08s; }
+.stagger > :nth-child(3) { animation-delay: .12s; }
+.stagger > :nth-child(4) { animation-delay: .16s; }
+.stagger > :nth-child(5) { animation-delay: .20s; }
+.stagger > :nth-child(6) { animation-delay: .24s; }
+.stagger > :nth-child(7) { animation-delay: .28s; }
+.stagger > :nth-child(8) { animation-delay: .32s; }
+
+/* Icon micro-interactions inside links & buttons (spinners excluded) */
+a > svg:not([class*="animate-"]), button > svg:not([class*="animate-"]) {
+  transition: translate .4s cubic-bezier(.22, 1, .36, 1), scale .4s cubic-bezier(.22, 1, .36, 1);
+}
+a:hover > svg:not([class*="animate-"]), button:not(:disabled):hover > svg:not([class*="animate-"]) {
+  translate: 1px -1px;
+  scale: 1.08;
+}

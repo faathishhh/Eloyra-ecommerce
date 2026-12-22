@@ -1,0 +1,31 @@
+ .gitignore                                         |    1 [32m+[m
+ accounts/__pycache__/__init__.cpython-314.pyc      |  Bin [31m137[m -> [32m0[m bytes
+ accounts/__pycache__/admin.cpython-314.pyc         |  Bin [31m181[m -> [32m0[m bytes
+ accounts/__pycache__/apps.cpython-314.pyc          |  Bin [31m441[m -> [32m0[m bytes
+ accounts/__pycache__/models.cpython-314.pyc        |  Bin [31m16556[m -> [32m0[m bytes
+ accounts/__pycache__/serializers.cpython-314.pyc   |  Bin [31m13353[m -> [32m0[m bytes
+ accounts/__pycache__/views.cpython-314.pyc         |  Bin [31m83072[m -> [32m0[m bytes
+ accounts/admin.py                                  |  139 [32m+[m[31m-[m
+ accounts/migrations/0006_passwordresetotp.py       |   26 [32m+[m
+ .../0007_order_address_alter_order_status.py       |   24 [32m+[m
+ accounts/migrations/0008_alter_order_status.py     |   18 [32m+[m
+ .../__pycache__/0001_initial.cpython-314.pyc       |  Bin [31m15619[m -> [32m0[m bytes
+ ...02_alter_payment_payment_method.cpython-314.pyc |  Bin [31m846[m -> [32m0[m bytes
+ ...03_alter_payment_payment_status.cpython-314.pyc |  Bin [31m892[m -> [32m0[m bytes
+ ...payment_payment_method_and_more.cpython-314.pyc |  Bin [31m1764[m -> [32m0[m bytes
+ ...s_city_address_country_and_more.cpython-314.pyc |  Bin [31m1678[m -> [32m0[m bytes
+ .../__pycache__/__init__.cpython-314.pyc           |  Bin [31m148[m -> [32m0[m bytes
+ accounts/models.py                                 |   47 [32m+[m[31m-[m
+ accounts/serializers.py                            |  483 [32m++[m[31m-[m
+ accounts/views.py                                  | 3218 [32m++++++++++++++++[m[31m----[m
+ core/__pycache__/__init__.cpython-314.pyc          |  Bin [31m133[m -> [32m0[m bytes
+ core/__pycache__/settings.cpython-314.pyc          |  Bin [31m3387[m -> [32m0[m bytes
+ core/__pycache__/urls.cpython-314.pyc              |  Bin [31m6501[m -> [32m0[m bytes
+ core/__pycache__/wsgi.cpython-314.pyc              |  Bin [31m609[m -> [32m0[m bytes
+ core/settings.py                                   |   17 [32m+[m[31m-[m
+ core/urls.py                                       |   28 [32m+[m[31m-[m
+ db.sqlite3                                         |  Bin [31m401408[m -> [32m0[m bytes
+ media/products/gaming.jpg                          |  Bin [31m11612[m -> [32m0[m bytes
+ media/products/laptop_Kkb3A5O.png                  |  Bin [31m295858[m -> [32m0[m bytes
+ media/products/laptop_vRsxBjN.png                  |  Bin [31m295858[m -> [32m0[m bytes
+ 30 files changed, 3354 insertions(+), 647 deletions(-)

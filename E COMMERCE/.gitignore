@@ -1,0 +1,24 @@
+# Environment variables
+.env
+accounts/.env
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+
+# Django database
+db.sqlite3
+
+# Media files
+media/
+
+# Virtual environments
+venv/
+.venv/
+
+# IDE
+.vscode/
+
+# ZIP backups
+*.zip
