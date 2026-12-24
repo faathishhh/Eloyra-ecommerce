@@ -1,8 +1,16 @@
+
 import { BrowserRouter, Routes, Route } from "react-router-dom";
 import { Toaster } from "react-hot-toast";
 import { MotionConfig } from "framer-motion";
 
 import ScrollToTop from "./components/ScrollToTop";
+import RequireAdmin from "./components/RequireAdmin";
+import RequireAuth from "./components/RequireAuth";
+import PageMotion from "./components/PageMotion";
+import { AuthProvider } from "./context/AuthContext";
+
+import AdminLayout from "./components/admin/AdminLayout";
+
 import Login from "./pages/auth/Login";
 import Register from "./pages/auth/Register";
 import ForgotPassword from "./pages/auth/ForgotPassword";
@@ -15,6 +23,12 @@ import ShipmentManagement from "./pages/admin/ShipmentManagement";
 import AdminDashboard from "./pages/admin/AdminDashboard";
 import AdminSettings from "./pages/admin/AdminSettings";
 import CustomersManagement from "./pages/admin/CustomersManagement";
+import CouponManagement from "./pages/admin/CouponManagement";
+import InventoryManagement from "./pages/admin/InventoryManagement";
+import AttributesManagement from "./pages/admin/AttributesManagement";
+import CategoriesManagement from "./pages/admin/CategoriesManagement";
+import PaymentManagement from "./pages/admin/PaymentManagement";
+import ContactMessages from "./pages/admin/ContactMessages";
 
 import Home from "./pages/shop/Home";
 import Products from "./pages/shop/Products";
@@ -29,11 +43,6 @@ import OrderConfirmation from "./pages/shop/OrderConfirmation";
 import Profile from "./pages/account/Profile";
 import MyOrders from "./pages/account/MyOrders";
 import OrderDetails from "./pages/account/OrderDetails";
-
-import RequireAdmin from "./components/RequireAdmin";
-import PageMotion from "./components/PageMotion";
-import RequireAuth from "./components/RequireAuth";
-import { AuthProvider } from "./context/AuthContext";
 
 function App() {
   return (
@@ -67,21 +76,20 @@ function App() {
           <Routes>
             <Route element={<RequireAuth />}>
               <Route element={<RequireAdmin />}>
-                <Route path="/admin" element={<AdminDashboard />} />
-                <Route
-                  path="/admin/shipments"
-                  element={<ShipmentManagement />}
-                />
-                <Route path="/admin/orders" element={<Orders />} />
-                <Route
-                  path="/admin/products"
-                  element={<ProductsManagement />}
-                />
-                <Route
-                  path="/admin/customers"
-                  element={<CustomersManagement />}
-                />
-                <Route path="/admin/settings" element={<AdminSettings />} />
+                <Route path="/admin" element={<AdminLayout />}>
+                  <Route index element={<AdminDashboard />} />
+                  <Route path="orders" element={<Orders />} />
+                  <Route path="products" element={<ProductsManagement />} />
+                  <Route path="inventory" element={<InventoryManagement />} />
+                  <Route path="coupons" element={<CouponManagement />} />
+                  <Route path="customers" element={<CustomersManagement />} />
+                  <Route path="shipments" element={<ShipmentManagement />} />
+                  <Route path="payments" element={<PaymentManagement />} />
+                  <Route path="contact-messages" element={<ContactMessages />} />
+                  <Route path="attributes" element={<AttributesManagement />} />
+                  <Route path="categories" element={<CategoriesManagement />} />
+                  <Route path="settings" element={<AdminSettings />} />
+                </Route>
               </Route>
 
               <Route path="/" element={<Home />} />
@@ -91,10 +99,7 @@ function App() {
               <Route path="/wishlist" element={<Wishlist />} />
               <Route path="/profile" element={<Profile />} />
               <Route path="/checkout" element={<Checkout />} />
-              <Route
-                path="/order-confirmation"
-                element={<OrderConfirmation />}
-              />
+              <Route path="/order-confirmation" element={<OrderConfirmation />} />
               <Route path="/my-orders" element={<MyOrders />} />
               <Route path="/my-orders/:id" element={<OrderDetails />} />
               <Route path="/categories" element={<Categories />} />

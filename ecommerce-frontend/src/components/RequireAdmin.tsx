@@ -1,61 +1,36 @@
 
-import { useEffect, useState } from "react";
+import { useEffect } from "react";
 import { Navigate, Outlet } from "react-router-dom";
 import { isAxiosError } from "axios";
 
 import { useAuth } from "../context/AuthContext";
-import API from "../api/axios";
+import { useAdminAccess } from "../service/admin/access/useAdminAccess";
 
 function RequireAdmin() {
   const { isAuthenticated, logout } = useAuth();
 
-  const [checking, setChecking] = useState(true);
-  const [isAdmin, setIsAdmin] = useState(false);
+  const {
+    data: isAdmin,
+    isLoading,
+    isError,
+    error,
+  } = useAdminAccess(isAuthenticated);
 
   useEffect(() => {
-    let active = true;
-
-    const checkAdmin = async () => {
-      try {
-        await API.get("dashboard/");
-
-        if (active) {
-          setIsAdmin(true);
-        }
-      } catch (error: unknown) {
-        if (!active) return;
-
-        if (isAxiosError(error) && error.response?.status === 401) {
-          logout();
-          return;
-        }
-
-        if (isAxiosError(error) && error.response?.status === 403) {
-          setIsAdmin(false);
-        }
-      } finally {
-        if (active) {
-          setChecking(false);
-        }
-      }
-    };
-
-    if (isAuthenticated) {
-      checkAdmin();
-    } else {
-      setChecking(false);
+    if (
+      isError &&
+      isAxiosError(error) &&
+      error.response?.status === 401
+    ) {
+      logout();
     }
-
-    return () => {
-      active = false;
-    };
-  }, [isAuthenticated, logout]);
+  }, [isError, error, logout]);
 
   if (!isAuthenticated) {
     return <Navigate to="/login" replace />;
   }
 
-  if (checking) {
+  if (isLoading) {
     return (
       <div className="min-h-screen flex items-center justify-center text-[#1f5c46]">
         Checking admin access...
@@ -63,7 +38,19 @@ function RequireAdmin() {
     );
   }
 
-  return isAdmin ? <Outlet /> : <Navigate to="/" replace />;
+  if (
+    isError &&
+    isAxiosError(error) &&
+    error.response?.status === 401
+  ) {
+    return <Navigate to="/login" replace />;
+  }
+
+  if (isError || !isAdmin) {
+    return <Navigate to="/" replace />;
+  }
+
+  return <Outlet />;
 }
 
 export default RequireAdmin;

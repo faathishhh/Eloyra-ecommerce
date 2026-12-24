@@ -6,24 +6,22 @@ import {
   type ReactNode,
 } from "react";
 
-import API from "../api/axios";
+import {
+  loginUser,
+  adminLoginUser,
+} from "../service/auth/authApi";
 
-interface LoginCredentials {
-  email: string;
-  password: string;
-}
-
-interface LoginResponse {
-  access: string;
-  refresh: string;
-  [key: string]: unknown;
-}
+import type {
+  LoginCredentials,
+  LoginResponse,
+} from "../service/auth/types";
 
 interface AuthContextType {
   accessToken: string | null;
   isAuthenticated: boolean;
   loading: boolean;
   login: (email: string, password: string) => Promise<LoginResponse>;
+  adminLogin: (email: string, password: string) => Promise<LoginResponse>;
   logout: () => void;
 }
 
@@ -40,52 +38,66 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
 
   const [loading, setLoading] = useState(false);
 
-  // LOGIN
+  const saveTokens = (data: LoginResponse) => {
+    const { access, refresh } = data;
+
+    if (!access || !refresh) {
+      throw new Error("Invalid authentication response.");
+    }
+
+    localStorage.setItem("access", access);
+    localStorage.setItem("refresh", refresh);
+    setAccessToken(access);
+
+    return data;
+  };
+
   const login = async (
-    email: LoginCredentials["email"],
-    password: LoginCredentials["password"],
+    email: string,
+    password: string,
   ): Promise<LoginResponse> => {
     setLoading(true);
 
     try {
-      const response = await API.post<LoginResponse>("login/", {
-        email,
-        password,
-      });
+      const credentials: LoginCredentials = { email, password };
+      const data = await loginUser(credentials);
 
-      const { access, refresh } = response.data;
-
-      if (!access || !refresh) {
-        throw new Error("Invalid authentication response.");
-      }
-
-      localStorage.setItem("access", access);
-      localStorage.setItem("refresh", refresh);
-
-      setAccessToken(access);
-
-      return response.data;
+      return saveTokens(data);
     } finally {
       setLoading(false);
     }
   };
 
-  // LOGOUT
+  const adminLogin = async (
+    email: string,
+    password: string,
+  ): Promise<LoginResponse> => {
+    setLoading(true);
+
+    try {
+      const credentials: LoginCredentials = { email, password };
+      const data = await adminLoginUser(credentials);
+
+      return saveTokens(data);
+    } finally {
+      setLoading(false);
+    }
+  };
+
   const logout = () => {
     localStorage.removeItem("access");
     localStorage.removeItem("refresh");
     setAccessToken(null);
   };
 
-  const isAuthenticated = Boolean(accessToken);
-
   return (
     <AuthContext.Provider
       value={{
         accessToken,
-        isAuthenticated,
+        isAuthenticated: Boolean(accessToken),
         loading,
         login,
+        adminLogin,
         logout,
       }}
     >
@@ -94,7 +106,6 @@ export const AuthProvider = ({ children }: AuthProviderProps) => {
   );
 };
 
-// CUSTOM AUTH HOOK
 export const useAuth = (): AuthContextType => {
   const context = useContext(AuthContext);
 

@@ -1,17 +1,8 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import type { ComponentType } from "react";
-import { Link, NavLink } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import {
-  LayoutDashboard,
-  ShoppingBag,
-  Package,
-  Users,
-  Truck,
   Search,
-  Menu,
-  X,
   Eye,
   Mail,
   ShoppingCart,
@@ -26,58 +17,26 @@ import {
   RefreshCw,
   LoaderCircle,
   User,
+  Phone,
+  ShieldCheck,
+  History,
+  X,
+  Users,
 } from "lucide-react";
 import type { LucideProps } from "lucide-react";
 import toast from "react-hot-toast";
 
-import API from "../../api/axios";
+import {
+  useAdminCustomers,
+  useAdminCustomerDetails,
+} from "../../service/admin/customers/useCustomers";
+import type { Customer } from "../../service/admin/customers/types";
 
 // =====================================
 // TYPES
 // =====================================
 
 type IconType = ComponentType<LucideProps>;
-
-interface Customer {
-  id: number | string;
-  first_name?: string | null;
-  last_name?: string | null;
-  email?: string | null;
-  name: string;
-  is_staff?: boolean;
-  is_superuser?: boolean;
-  is_active: boolean;
-  date_joined?: string | null;
-  order_count?: number | string | null;
-  total_spent?: number | string | null;
-}
-
-interface CustomerApiResponse {
-  id: number | string;
-  first_name?: string | null;
-  last_name?: string | null;
-  email?: string | null;
-  is_staff?: boolean;
-  is_superuser?: boolean;
-  is_active?: boolean;
-  date_joined?: string | null;
-  order_count?: number | string | null;
-  total_spent?: number | string | null;
-}
-
-interface CustomerDetails extends CustomerApiResponse {
-  name?: string;
-}
-
-interface CustomerApiCollection {
-  results?: CustomerApiResponse[];
-}
-
-interface NavigationItem {
-  name: string;
-  path: string;
-  icon: IconType;
-}
 
 interface StatCardProps {
   title: string;
@@ -103,22 +62,12 @@ interface CustomerStats {
 }
 
 // =====================================
-// NAVIGATION
-// =====================================
-
-const navigation: NavigationItem[] = [
-  { name: "Dashboard", path: "/admin", icon: LayoutDashboard },
-  { name: "Orders", path: "/admin/orders", icon: ShoppingBag },
-  { name: "Products", path: "/admin/products", icon: Package },
-  { name: "Customers", path: "/admin/customers", icon: Users },
-  { name: "Shipments", path: "/admin/shipments", icon: Truck },
-];
-
-// =====================================
 // HELPERS
 // =====================================
 
-const formatCurrency = (amount: number | string | null = 0): string =>
+const formatCurrency = (
+  amount: number | string | null | undefined = 0,
+): string =>
   new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
@@ -142,57 +91,21 @@ const formatDate = (date?: string | null): string => {
 };
 
 const getInitials = (
-  customer: Pick<CustomerApiResponse, "first_name" | "last_name" | "email">,
+  name?: string | null,
+  email?: string | null,
 ): string => {
-  const name =
-    `${customer.first_name || ""} ${customer.last_name || ""}`.trim();
+  const cleanName = (name || "").trim();
 
-  if (name) {
-    return name
-      .split(" ")
+  if (cleanName) {
+    return cleanName
+      .split(/\s+/)
       .map((part) => part[0])
       .join("")
       .slice(0, 2)
       .toUpperCase();
   }
 
-  return (customer.email || "U").slice(0, 1).toUpperCase();
-};
-
-// =====================================
-// API FUNCTIONS
-// =====================================
-
-const fetchCustomers = async (): Promise<Customer[]> => {
-  const response = await API.get<
-    CustomerApiResponse[] | CustomerApiCollection
-  >("dashboard/users/");
-
-  const data = Array.isArray(response.data)
-    ? response.data
-    : response.data?.results || [];
-
-  // Exclude staff and superuser accounts.
-  return data
-    .filter((user) => !user.is_staff && !user.is_superuser)
-    .map((user) => ({
-      ...user,
-      is_active: Boolean(user.is_active),
-      name:
-        `${user.first_name || ""} ${user.last_name || ""}`.trim() ||
-        user.email ||
-        "Unknown Customer",
-    }));
-};
-
-const fetchCustomerDetails = async (
-  customerId: number | string,
-): Promise<CustomerDetails> => {
-  const response = await API.get<CustomerDetails>(
-    `dashboard/users/${customerId}/`,
-  );
-
-  return response.data;
+  return (email || "U").slice(0, 1).toUpperCase();
 };
 
 // =====================================
@@ -200,8 +113,6 @@ const fetchCustomerDetails = async (
 // =====================================
 
 export default function CustomersManagement() {
-  const [sidebarOpen, setSidebarOpen] = useState(false);
-
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
 
@@ -213,18 +124,14 @@ export default function CustomersManagement() {
   // =====================================
 
   const {
-    data: customers = [],
+    data: customerResponse,
     isLoading,
     isError,
     isFetching,
     refetch: refetchCustomers,
-  } = useQuery<Customer[]>({
-    queryKey: ["admin-customers"],
-    queryFn: fetchCustomers,
-    staleTime: 60 * 1000,
-    refetchOnWindowFocus: false,
-    retry: 1,
-  });
+  } = useAdminCustomers();
+
+  const customers = customerResponse?.customers || [];
 
   // =====================================
   // CUSTOMER DETAILS QUERY
@@ -234,26 +141,7 @@ export default function CustomersManagement() {
     data: customerDetails,
     isLoading: detailsLoading,
     isError: detailsError,
-  } = useQuery<CustomerDetails>({
-    queryKey: ["admin-customer-details", selectedCustomer?.id],
-    queryFn: () => fetchCustomerDetails(selectedCustomer!.id),
-    enabled: Boolean(selectedCustomer?.id),
-    staleTime: 60 * 1000,
-    refetchOnWindowFocus: false,
-    retry: 1,
-  });
-
-  useEffect(() => {
-    if (isError) {
-      toast.error("Failed to load customers.");
-    }
-  }, [isError]);
-
-  useEffect(() => {
-    if (detailsError) {
-      toast.error("Unable to load customer details.");
-    }
-  }, [detailsError]);
+  } = useAdminCustomerDetails(selectedCustomer?.id ?? null);
 
   // =====================================
   // REFRESH
@@ -261,7 +149,11 @@ export default function CustomersManagement() {
 
   const handleRefresh = async () => {
     try {
-      await refetchCustomers();
+      const result = await refetchCustomers();
+
+      if (result.isError) {
+        toast.error("Unable to refresh customers.");
+      }
     } catch {
       toast.error("Unable to refresh customers.");
     }
@@ -282,8 +174,8 @@ export default function CustomersManagement() {
 
       const matchesStatus =
         statusFilter === "all" ||
-        (statusFilter === "active" && customer.is_active) ||
-        (statusFilter === "inactive" && !customer.is_active);
+        (statusFilter === "active" && customer.status === "active") ||
+        (statusFilter === "inactive" && customer.status === "inactive");
 
       return matchesSearch && matchesStatus;
     });
@@ -294,33 +186,15 @@ export default function CustomersManagement() {
   // =====================================
 
   const stats = useMemo<CustomerStats>(() => {
-    const total = customers.length;
-
-    const active = customers.filter((customer) => customer.is_active).length;
-
-    const inactive = total - active;
-
-    const totalOrders = customers.reduce(
-      (sum, customer) => sum + Number(customer.order_count || 0),
-      0,
-    );
-
-    const totalSpent = customers.reduce(
-      (sum, customer) => sum + Number(customer.total_spent || 0),
-      0,
-    );
-
-    const averageSpend = total > 0 ? totalSpent / total : 0;
-
     return {
-      total,
-      active,
-      inactive,
-      totalOrders,
-      totalSpent,
-      averageSpend,
+      total: Number(customerResponse?.total_customers || 0),
+      active: Number(customerResponse?.active_customers || 0),
+      inactive: Number(customerResponse?.inactive_customers || 0),
+      totalOrders: Number(customerResponse?.total_orders || 0),
+      totalSpent: Number(customerResponse?.total_spending || 0),
+      averageSpend: Number(customerResponse?.average_spending || 0),
     };
-  }, [customers]);
+  }, [customerResponse]);
 
   // =====================================
   // CUSTOMER MODAL
@@ -334,120 +208,26 @@ export default function CustomersManagement() {
     setSelectedCustomer(null);
   };
 
-  const displayedCustomer: CustomerDetails | Customer | null =
-    customerDetails || selectedCustomer;
+  const displayedCustomer = customerDetails || selectedCustomer;
+
+  // =====================================
+  // UI
+  // =====================================
 
   return (
     <div className="min-h-screen bg-[#F4F7FA] text-slate-800">
-      {/* MOBILE OVERLAY */}
-
-      {sidebarOpen && (
-        <button
-          type="button"
-          aria-label="Close sidebar overlay"
-          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
-
-      {/* SIDEBAR */}
-
-      <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col bg-[#142435] text-white transition-transform duration-300 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"
-          } lg:translate-x-0`}
-      >
-        <div className="flex h-20 items-center justify-between border-b border-white/10 px-6">
-          <Link to="/admin" className="text-2xl font-bold tracking-[0.2em]">
-            ELYORA
-          </Link>
-
-          <button
-            type="button"
-            aria-label="Close sidebar"
-            onClick={() => setSidebarOpen(false)}
-            className="text-white lg:hidden"
-          >
-            <X size={22} />
-          </button>
-        </div>
-
-        <div className="px-5 py-6">
-          <p className="mb-4 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">
-            Main Menu
-          </p>
-
-          <nav className="space-y-2">
-            {navigation.map((item) => {
-              const Icon = item.icon;
-
-              return (
-                <NavLink
-                  key={item.name}
-                  to={item.path}
-                  end={item.path === "/admin"}
-                  onClick={() => setSidebarOpen(false)}
-                  className={({ isActive }) =>
-                    `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${isActive
-                      ? "bg-[#1f5c46] text-white shadow-lg"
-                      : "text-slate-300 hover:bg-white/10 hover:text-white"
-                    }`
-                  }
-                >
-                  <Icon size={19} />
-                  {item.name}
-                </NavLink>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="mt-auto border-t border-white/10 p-5">
-          <div className="flex items-center gap-3 rounded-xl bg-white/5 p-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1f5c46]">
-              <User size={19} />
-            </div>
-
-            <div>
-              <p className="text-sm font-semibold">Administrator</p>
-              <p className="text-xs text-slate-400">ELYORA Admin</p>
-            </div>
-          </div>
-
-          <Link
-            to="/"
-            className="mt-3 flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-300 transition hover:bg-white/10 hover:text-white"
-          >
-            <ShoppingBag size={18} />
-            Visit Store
-          </Link>
-        </div>
-      </aside>
-
-      {/* MAIN CONTENT */}
-
-      <main className="min-h-screen lg:ml-[260px]">
+      <main className="min-h-screen">
         {/* HEADER */}
 
         <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white px-4 sm:px-8">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              aria-label="Open sidebar"
-              onClick={() => setSidebarOpen(true)}
-              className="rounded-lg p-2 hover:bg-slate-100 lg:hidden"
-            >
-              <Menu size={22} />
-            </button>
+          <div>
+            <h1 className="text-lg font-bold text-slate-800 sm:text-xl">
+              Customer Management
+            </h1>
 
-            <div>
-              <h1 className="text-lg font-bold text-slate-800 sm:text-xl">
-                Customer Management
-              </h1>
-
-              <p className="hidden text-xs text-slate-500 sm:block">
-                Manage and view your registered customers
-              </p>
-            </div>
+            <p className="hidden text-xs text-slate-500 sm:block">
+              Manage and view your registered customers
+            </p>
           </div>
 
           <div className="flex items-center gap-3">
@@ -715,7 +495,7 @@ export default function CustomersManagement() {
                         <td className="px-6 py-4">
                           <div className="flex items-center gap-3">
                             <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#e8f2ed] text-sm font-bold text-[#1f5c46]">
-                              {getInitials(customer)}
+                              {getInitials(customer.name, customer.email)}
                             </div>
 
                             <div>
@@ -740,13 +520,13 @@ export default function CustomersManagement() {
                               size={15}
                               className="text-slate-400"
                             />
-                            {formatDate(customer.date_joined)}
+                            {formatDate(customer.joined_date)}
                           </div>
                         </td>
 
                         <td className="px-6 py-4">
                           <span className="text-sm font-semibold text-slate-700">
-                            {customer.order_count || 0}
+                            {customer.orders || 0}
                           </span>
                         </td>
 
@@ -757,7 +537,7 @@ export default function CustomersManagement() {
                         </td>
 
                         <td className="px-6 py-4">
-                          {customer.is_active ? (
+                          {customer.status === "active" ? (
                             <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-50 px-3 py-1.5 text-xs font-semibold text-emerald-700">
                               <CheckCircle2 size={13} />
                               Active
@@ -812,7 +592,7 @@ export default function CustomersManagement() {
             role="dialog"
             aria-modal="true"
             aria-labelledby="customer-details-title"
-            className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+            className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-5">
@@ -850,26 +630,35 @@ export default function CustomersManagement() {
                   Loading customer details...
                 </p>
               </div>
+            ) : detailsError ? (
+              <div className="p-8 text-center">
+                <Users size={30} className="mx-auto text-slate-300" />
+                <p className="mt-3 text-sm text-slate-600">
+                  Unable to load customer details.
+                </p>
+              </div>
             ) : displayedCustomer ? (
               <div className="p-6">
                 <div className="mb-6 flex items-center gap-4">
                   <div className="flex h-16 w-16 items-center justify-center rounded-full bg-[#e8f2ed] text-xl font-bold text-[#1f5c46]">
-                    {getInitials(displayedCustomer)}
+                    {getInitials(
+                      displayedCustomer.name,
+                      displayedCustomer.email,
+                    )}
                   </div>
 
                   <div className="min-w-0">
                     <h4 className="break-words text-lg font-bold text-slate-800">
-                      {`${displayedCustomer.first_name || ""} ${displayedCustomer.last_name || ""
-                        }`.trim() || displayedCustomer.email}
+                      {displayedCustomer.name}
                     </h4>
 
                     <span
-                      className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-semibold ${displayedCustomer.is_active
+                      className={`mt-2 inline-flex rounded-full px-3 py-1 text-xs font-semibold ${displayedCustomer.status === "active"
                           ? "bg-emerald-50 text-emerald-700"
                           : "bg-red-50 text-red-700"
                         }`}
                     >
-                      {displayedCustomer.is_active
+                      {displayedCustomer.status === "active"
                         ? "Active Account"
                         : "Inactive Account"}
                     </span>
@@ -886,26 +675,25 @@ export default function CustomersManagement() {
                   <DetailRow
                     icon={CalendarDays}
                     label="Registration Date"
-                    value={formatDate(displayedCustomer.date_joined)}
+                    value={formatDate(displayedCustomer.joined_date)}
                   />
 
                   <DetailRow
                     icon={ShoppingCart}
                     label="Total Orders"
-                    value={
-                      displayedCustomer.order_count ??
-                      selectedCustomer.order_count ??
-                      0
-                    }
+                    value={displayedCustomer.orders ?? 0}
                   />
 
                   <DetailRow
                     icon={Wallet}
                     label="Total Spending"
-                    value={formatCurrency(
-                      displayedCustomer.total_spent ??
-                      selectedCustomer.total_spent,
-                    )}
+                    value={formatCurrency(displayedCustomer.total_spent)}
+                  />
+
+                  <DetailRow
+                    icon={Phone}
+                    label="Phone Number"
+                    value={customerDetails?.phone || "Not provided"}
                   />
 
                   <DetailRow
@@ -913,14 +701,66 @@ export default function CustomersManagement() {
                     label="Account ID"
                     value={`#${displayedCustomer.id}`}
                   />
+
+                  <DetailRow
+                    icon={ShieldCheck}
+                    label="Email Verification"
+                    value={
+                      customerDetails?.is_email_verified
+                        ? "Verified"
+                        : "Not verified"
+                    }
+                  />
                 </div>
 
-                <div className="mt-6 rounded-xl bg-slate-50 p-4">
-                  <p className="text-xs leading-5 text-slate-500">
-                    Phone number and location are not currently available from
-                    the customer API.
-                  </p>
-                </div>
+                {/* ORDER HISTORY */}
+
+                {customerDetails?.order_history && (
+                  <div className="mt-7">
+                    <div className="mb-4 flex items-center gap-2">
+                      <History size={18} className="text-[#1f5c46]" />
+                      <h4 className="font-bold text-slate-800">
+                        Order History
+                      </h4>
+                    </div>
+
+                    {customerDetails.order_history.length === 0 ? (
+                      <p className="rounded-xl bg-slate-50 p-4 text-sm text-slate-500">
+                        This customer has not placed any orders yet.
+                      </p>
+                    ) : (
+                      <div className="space-y-3">
+                        {customerDetails.order_history.map((order) => (
+                          <div
+                            key={order.id}
+                            className="rounded-xl border border-slate-200 p-4"
+                          >
+                            <div className="flex items-center justify-between gap-3">
+                              <p className="text-sm font-semibold text-slate-800">
+                                {order.order_number || `Order #${order.id}`}
+                              </p>
+
+                              <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-xs font-semibold capitalize text-emerald-700">
+                                {order.status || "Unknown"}
+                              </span>
+                            </div>
+
+                            <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
+                              <span>{formatDate(order.date)}</span>
+                              <span className="font-semibold text-slate-700">
+                                {formatCurrency(order.total_amount)}
+                              </span>
+                            </div>
+
+                            <p className="mt-2 text-xs text-slate-500">
+                              Payment: {order.payment_status || "Not available"}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 <button
                   type="button"

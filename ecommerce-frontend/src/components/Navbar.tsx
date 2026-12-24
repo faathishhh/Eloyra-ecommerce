@@ -6,7 +6,7 @@ import {
   useNavigate,
   useLocation,
 } from "react-router-dom";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 
 import {
   ShoppingBag,
@@ -21,80 +21,11 @@ import {
 } from "lucide-react";
 
 import { useAuth } from "../context/AuthContext";
-import API from "../api/axios";
-
-interface Cart {
-  id: number;
-  user: number | string;
-}
-
-interface CartItem {
-  cart: number | string;
-  quantity: number | string;
-}
-
-interface PaginatedResponse<T> {
-  results?: T[];
-}
-
-type ApiList<T> = T[] | PaginatedResponse<T>;
+import { useCartItems } from "../service/cart/useCart";
 
 interface NavLinkItem {
   name: string;
   path: string;
-}
-
-function getLoggedInUserId(): number | null {
-  try {
-    const token = localStorage.getItem("access");
-
-    if (!token) return null;
-
-    const payload = token.split(".")[1];
-
-    if (!payload) return null;
-
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-
-    const decoded = JSON.parse(
-      atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
-    ) as { user_id?: number | string };
-
-    const userId = Number(decoded.user_id);
-
-    return Number.isFinite(userId) && userId > 0 ? userId : null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchCartCount(): Promise<number> {
-  const userId = getLoggedInUserId();
-
-  if (!userId) return 0;
-
-  const [cartResponse, itemsResponse] = await Promise.all([
-    API.get<ApiList<Cart>>("carts/"),
-    API.get<ApiList<CartItem>>("cart-items/"),
-  ]);
-
-  const carts = Array.isArray(cartResponse.data)
-    ? cartResponse.data
-    : cartResponse.data.results ?? [];
-
-  const items = Array.isArray(itemsResponse.data)
-    ? itemsResponse.data
-    : itemsResponse.data.results ?? [];
-
-  const currentCart = carts.find(
-    (cart) => Number(cart.user) === userId,
-  );
-
-  if (!currentCart) return 0;
-
-  return items
-    .filter((item) => Number(item.cart) === Number(currentCart.id))
-    .reduce((sum, item) => sum + Number(item.quantity || 0), 0);
 }
 
 function Navbar() {
@@ -109,36 +40,24 @@ function Navbar() {
 
   const { isAuthenticated, logout } = useAuth();
 
-  // TanStack Query: Navbar cart count
-  const { data: cartCount = 0 } = useQuery({
-    queryKey: ["navbar-cart-count"],
-    queryFn: fetchCartCount,
-    enabled: isAuthenticated,
-    staleTime: 1000 * 60 * 5,
-  });
+  // Shared cart service
+  const { data: cartItems = [] } = useCartItems();
 
-  // Reset cart count when logged out
+  // Calculate total cart quantity
+  const cartCount = isAuthenticated
+    ? cartItems.reduce(
+        (total, item) => total + Number(item.quantity || 0),
+        0,
+      )
+    : 0;
+
+  // Reset cart queries when logged out
   useEffect(() => {
     if (!isAuthenticated) {
       queryClient.setQueryData(["navbar-cart-count"], 0);
+      queryClient.setQueryData(["cart-page"], []);
+      queryClient.setQueryData(["cart-drawer"], []);
     }
-  }, [isAuthenticated, queryClient]);
-
-  // Listen for cart updates from other components
-  useEffect(() => {
-    const refreshCartCount = () => {
-      if (isAuthenticated) {
-        queryClient.invalidateQueries({
-          queryKey: ["navbar-cart-count"],
-        });
-      }
-    };
-
-    window.addEventListener("cartUpdated", refreshCartCount);
-
-    return () => {
-      window.removeEventListener("cartUpdated", refreshCartCount);
-    };
   }, [isAuthenticated, queryClient]);
 
   // Presentation only: clear navbar over the homepage video

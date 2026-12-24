@@ -1,5 +1,5 @@
+
 import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import {
   Heart,
@@ -23,7 +23,7 @@ import toast from "react-hot-toast";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import type { AxiosError, AxiosResponse } from "axios";
+import type { AxiosError } from "axios";
 
 import Navbar from "../../components/Navbar";
 import CartDrawer from "../../components/CartDrawer";
@@ -32,95 +32,40 @@ import API from "../../api/axios";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
+import { useProductDetails } from "../../service/product/useProduct";
+import type {
+  ProductVariant,
+} from "../../service/product/types";
+
+import {
+  useWishlistProducts,
+  useToggleWishlist,
+} from "../../service/wishlist/useWishlist";
+
+import {
+  useAddToCart,
+  useBuyNow,
+} from "../../service/cart/useCart";
+
+import {
+  useProductReviews,
+  useSaveReview,
+  useDeleteReview,
+} from "../../service/review/useReview";
+
+import type {
+  Id,
+  Review,
+} from "../../service/review/types";
+
 // ==========================================
 // TYPES
 // ==========================================
-
-type Id = number | string;
-
-interface ApiList<T> {
-  results?: T[];
-}
 
 interface ApiErrorData {
   detail?: string;
   message?: string;
   [key: string]: unknown;
-}
-
-interface Product {
-  id: Id;
-  name: string;
-  price: number | string;
-  description?: string | null;
-}
-
-interface ProductImage {
-  id: Id;
-  product: Id;
-  image?: string | null;
-}
-
-interface ProductVariant {
-  id: Id;
-  product: Id;
-  size?: string | null;
-  colour?: string | null;
-  sku?: string | null;
-}
-
-interface InventoryItem {
-  id: Id;
-  variant: Id;
-  stock_quantity: number | string;
-}
-
-interface Cart {
-  id: Id;
-  user: Id;
-}
-
-interface Wishlist {
-  id: Id;
-  user: Id;
-}
-
-interface WishlistItem {
-  id: Id;
-  wishlist: Id;
-  product: Id;
-}
-
-interface ProductRating {
-  product: Id;
-  average_rating: number | string;
-  total_reviews: number | string;
-}
-
-interface Review {
-  id: Id;
-  user: Id;
-  product: Id;
-  rating: number | string;
-  comment?: string | null;
-  created_at?: string | null;
-}
-
-interface ProductDetailsData {
-  product: Product;
-  images: ProductImage[];
-  variants: ProductVariant[];
-  inventory: InventoryItem[];
-}
-
-interface ReviewData {
-  reviews: Review[];
-  productRating: ProductRating | null;
-}
-
-interface ReviewMutationResult {
-  data: Review;
-  message: string;
 }
 
 const reviewSchema = z.object({
@@ -139,50 +84,36 @@ const reviewDefaultValues: ReviewFormData = {
 // HELPER FUNCTIONS
 // ==========================================
 
-const getList = <T,>(
-  response: AxiosResponse<T[] | ApiList<T>>,
-): T[] => {
-  return Array.isArray(response.data)
-    ? response.data
-    : response.data.results || [];
-};
-
 const getImageUrl = (imagePath?: string | null): string => {
   if (!imagePath) return "";
+
   if (imagePath.startsWith("http")) return imagePath;
 
   return `${API.defaults.baseURL}${imagePath.replace(/^\/+/, "")}`;
 };
 
-const getLoggedInUserId = (): number | null => {
+const getLoggedInUserId = (): string | null => {
   try {
     const token = localStorage.getItem("access");
+
     if (!token) return null;
 
     const payload = token.split(".")[1];
+
     if (!payload) return null;
 
     const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
 
     const decoded = JSON.parse(
       atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
-    ) as { user_id?: number | string };
+    ) as { user_id?: string | number };
 
     return decoded.user_id !== undefined
-      ? Number(decoded.user_id)
+      ? String(decoded.user_id)
       : null;
   } catch {
     return null;
   }
-};
-
-const getUserCart = (carts: Cart[]): Cart | null => {
-  const userId = getLoggedInUserId();
-
-  return (
-    carts.find((cart) => Number(cart.user) === userId) ||
-    (carts.length === 1 ? carts[0] : null)
-  );
 };
 
 const getErrorMessage = (
@@ -194,6 +125,7 @@ const getErrorMessage = (
     const data = axiosError.response?.data;
 
     if (typeof data?.detail === "string") return data.detail;
+
     if (typeof data?.message === "string") return data.message;
 
     if (data && typeof data === "object") {
@@ -225,12 +157,13 @@ const getErrorMessage = (
 function ProductDetails() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
   const currentUserId = getLoggedInUserId();
+  const isLoggedIn = !!localStorage.getItem("access");
 
   const [selectedVariant, setSelectedVariant] =
     useState<ProductVariant | null>(null);
+
   const [selectedImage, setSelectedImage] = useState<number>(0);
   const [quantity, setQuantity] = useState<number>(1);
 
@@ -269,47 +202,11 @@ function ProductDetails() {
     data: productData,
     isPending: loading,
     error: productQueryError,
-  } = useQuery<ProductDetailsData>({
-    queryKey: ["product-details", id],
-    enabled: !!id,
-
-    queryFn: async () => {
-      if (!id) throw new Error("Product ID is missing.");
-
-      const [
-        productResponse,
-        imagesResponse,
-        variantsResponse,
-        inventoryResponse,
-      ] = await Promise.all([
-        API.get<Product>(`products/${id}/`),
-        API.get<ProductImage[] | ApiList<ProductImage>>("product-images/"),
-        API.get<ProductVariant[] | ApiList<ProductVariant>>(
-          "product-variants/",
-        ),
-        API.get<InventoryItem[] | ApiList<InventoryItem>>("inventory/"),
-      ]);
-
-      return {
-        product: productResponse.data,
-
-        images: getList(imagesResponse).filter(
-          (image) => Number(image.product) === Number(id),
-        ),
-
-        variants: getList(variantsResponse).filter(
-          (variant) => Number(variant.product) === Number(id),
-        ),
-
-        inventory: getList(inventoryResponse),
-      };
-    },
-  });
+  } = useProductDetails(id);
 
   const product = productData?.product || null;
   const images = productData?.images || [];
   const variants = productData?.variants || [];
-  const inventory = productData?.inventory || [];
 
   const pageError = productQueryError
     ? "Unable to load product details."
@@ -317,78 +214,36 @@ function ProductDetails() {
 
   useEffect(() => {
     setSelectedImage(0);
-    setSelectedVariant(productData?.variants?.[0] || null);
+
+    const availableVariant =
+      productData?.variants?.find(
+        (variant) => Number(variant.stock || 0) > 0,
+      ) || productData?.variants?.[0] || null;
+
+    setSelectedVariant(availableVariant);
     setQuantity(1);
   }, [id, productData]);
 
   // ==========================================
-  // WISHLIST STATUS QUERY
+  // WISHLIST QUERY
   // ==========================================
 
-  const { data: isWishlisted = false } = useQuery<boolean>({
-    queryKey: ["product-wishlist-status", id, currentUserId],
-    enabled: !!product && !!id,
+  const {
+    data: wishlistProductIds = [],
+  } = useWishlistProducts(currentUserId);
 
-    queryFn: async () => {
-      if (!localStorage.getItem("access")) return false;
-
-      const [wishlistResponse, itemsResponse] = await Promise.all([
-        API.get<Wishlist[] | ApiList<Wishlist>>("wishlists/"),
-        API.get<WishlistItem[] | ApiList<WishlistItem>>("wishlist-items/"),
-      ]);
-
-      const wishlists = getList(wishlistResponse);
-      const items = getList(itemsResponse);
-
-      const wishlist =
-        wishlists.find((item) => Number(item.user) === currentUserId) ||
-        (wishlists.length === 1 ? wishlists[0] : null);
-
-      if (!wishlist) return false;
-
-      return items.some(
-        (item) =>
-          Number(item.wishlist) === Number(wishlist.id) &&
-          Number(item.product) === Number(id),
-      );
-    },
-  });
+  const isWishlisted = wishlistProductIds.some(
+    (productId) => String(productId) === String(id),
+  );
 
   // ==========================================
   // REVIEWS QUERY
   // ==========================================
 
-  const { data: reviewData, isPending: reviewsLoading } =
-    useQuery<ReviewData>({
-      queryKey: ["product-reviews", id],
-      enabled: !!product && !!id,
-
-      queryFn: async () => {
-        const ratingResponse = await API.get<
-          ProductRating[] | ApiList<ProductRating>
-        >("product-ratings/");
-
-        const ratings = getList(ratingResponse);
-
-        const currentRating =
-          ratings.find((item) => Number(item.product) === Number(id)) || null;
-
-        let productReviews: Review[] = [];
-
-        if (localStorage.getItem("access")) {
-          const reviewResponse = await API.get<
-            Review[] | ApiList<Review>
-          >(`reviews/?product=${id}`);
-
-          productReviews = getList(reviewResponse);
-        }
-
-        return {
-          reviews: productReviews,
-          productRating: currentRating,
-        };
-      },
-    });
+  const {
+    data: reviewData,
+    isPending: reviewsLoading,
+  } = useProductReviews(id, !!product);
 
   const reviews = reviewData?.reviews || [];
   const productRating = reviewData?.productRating || null;
@@ -400,16 +255,7 @@ function ProductDetails() {
   const getSelectedStock = (): number | null => {
     if (!selectedVariant) return null;
 
-    const records = inventory.filter(
-      (item) => Number(item.variant) === Number(selectedVariant.id),
-    );
-
-    if (!records.length) return null;
-
-    return records.reduce(
-      (total, item) => total + Number(item.stock_quantity || 0),
-      0,
-    );
+    return Number(selectedVariant.stock || 0);
   };
 
   const stock = getSelectedStock();
@@ -423,71 +269,53 @@ function ProductDetails() {
   };
 
   // ==========================================
-  // ADD PRODUCT TO CART
+  // CART MUTATIONS
   // ==========================================
 
-  const addSelectedProductToCart = async (): Promise<unknown> => {
-    if (!localStorage.getItem("access")) {
+  const addToCartMutation = useAddToCart();
+  const buyNowMutation = useBuyNow();
+
+  const validateCartSelection = (): boolean => {
+    if (!isLoggedIn) {
       navigate("/login");
-      throw new Error("Please log in to continue.");
+      return false;
     }
 
     if (!selectedVariant) {
-      throw new Error("Please select a product variant.");
+      setCartError(true);
+      setCartMessage("Please select a product variant.");
+      return false;
     }
 
     if (stock === null || stock <= 0) {
-      throw new Error("This selected variant is currently unavailable.");
+      setCartError(true);
+      setCartMessage(
+        "This selected variant is currently unavailable.",
+      );
+      return false;
     }
 
     if (quantity > stock) {
-      throw new Error(`Only ${stock} items are available.`);
+      setCartError(true);
+      setCartMessage(`Only ${stock} items are available.`);
+      return false;
     }
 
-    const cartResponse = await API.get<Cart[] | ApiList<Cart>>("carts/");
-    const carts = getList(cartResponse);
-
-    let cart = getUserCart(carts);
-
-    if (!cart) {
-      if (carts.length > 0) {
-        throw new Error(
-          "Unable to identify your cart. Please log out and log in again.",
-        );
-      }
-
-      const createResponse = await API.post<Cart>("carts/", {});
-      cart = createResponse.data;
-    }
-
-    if (!cart?.id) {
-      throw new Error("Your cart could not be identified.");
-    }
-
-    const response = await API.post("cart-items/", {
-      cart: cart.id,
-      variant: selectedVariant.id,
-      quantity: Number(quantity),
-    });
-
-    return response.data;
+    return true;
   };
 
-  const handleCartSuccess = () => {
-    queryClient.invalidateQueries({ queryKey: ["cart-page"] });
-    queryClient.invalidateQueries({ queryKey: ["checkout-data"] });
+  const getCartInput = () => {
+    if (!product || !selectedVariant) return null;
 
-    window.dispatchEvent(
-      new CustomEvent("cartUpdated", {
-        detail: { open: true },
-      }),
-    );
-
-    setCartError(false);
-    setCartMessage("Product added to your cart successfully!");
+    return {
+      productId: product.id,
+      productName: product.name,
+      variantId: selectedVariant.id,
+      quantity,
+    };
   };
 
-  const handleCartError = (error: Error) => {
+  const handleCartError = (error: unknown) => {
     console.error("Add to cart error:", error);
 
     const message = getErrorMessage(
@@ -499,230 +327,101 @@ function ProductDetails() {
     setCartMessage(message);
   };
 
-  const addToCartMutation = useMutation({
-    mutationFn: addSelectedProductToCart,
-    onSuccess: handleCartSuccess,
-    onError: handleCartError,
-  });
-
-  // ==========================================
-  // BUY NOW MUTATION
-  // ==========================================
-
-  const buyNowMutation = useMutation({
-    mutationFn: addSelectedProductToCart,
-
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["cart-page"] });
-      await queryClient.invalidateQueries({ queryKey: ["checkout-data"] });
-
-      window.dispatchEvent(new Event("cartUpdated"));
-
-      navigate("/checkout");
-    },
-
-    onError: handleCartError,
-  });
-
   const handleAddToCart = () => {
-    if (!localStorage.getItem("access")) {
-      navigate("/login");
-      return;
-    }
+    if (!validateCartSelection()) return;
+
+    const cartInput = getCartInput();
+
+    if (!cartInput) return;
 
     setCartMessage("");
     setCartError(false);
 
-    addToCartMutation.mutate();
+    addToCartMutation.mutate(cartInput, {
+      onSuccess: () => {
+        setCartError(false);
+        setCartMessage(
+          "Product added to your cart successfully!",
+        );
+      },
+      onError: handleCartError,
+    });
   };
 
   const handleBuyNow = () => {
-    if (!localStorage.getItem("access")) {
-      navigate("/login");
-      return;
-    }
+    if (!validateCartSelection()) return;
+
+    const cartInput = getCartInput();
+
+    if (!cartInput) return;
 
     setCartMessage("");
     setCartError(false);
 
-    buyNowMutation.mutate();
+    buyNowMutation.mutate(cartInput, {
+      onSuccess: () => {
+        navigate("/checkout");
+      },
+      onError: handleCartError,
+    });
   };
 
   // ==========================================
   // WISHLIST MUTATION
   // ==========================================
 
-  const wishlistMutation = useMutation<string, Error>({
-    mutationFn: async () => {
-      if (!localStorage.getItem("access")) {
-        throw new Error("Please log in to update your wishlist.");
-      }
-
-      const [wishlistResponse, itemsResponse] = await Promise.all([
-        API.get<Wishlist[] | ApiList<Wishlist>>("wishlists/"),
-        API.get<WishlistItem[] | ApiList<WishlistItem>>("wishlist-items/"),
-      ]);
-
-      const wishlists = getList(wishlistResponse);
-      const items = getList(itemsResponse);
-      const userId = getLoggedInUserId();
-
-      let wishlist =
-        wishlists.find((item) => Number(item.user) === userId) ||
-        (wishlists.length === 1 ? wishlists[0] : null);
-
-      if (!wishlist) {
-        const createResponse = await API.post<Wishlist>("wishlists/", {});
-        wishlist = createResponse.data;
-      }
-
-      const existingItems = items.filter(
-        (item) =>
-          Number(item.wishlist) === Number(wishlist.id) &&
-          Number(item.product) === Number(id),
-      );
-
-      if (existingItems.length > 0) {
-        await Promise.all(
-          existingItems.map((item) =>
-            API.delete(`wishlist-items/${item.id}/`),
-          ),
-        );
-
-        return "Removed from your wishlist.";
-      }
-
-      await API.post("wishlist-items/", {
-        wishlist: wishlist.id,
-        product: Number(id),
-      });
-
-      return "Added to your wishlist!";
-    },
-
-    onSuccess: async (message) => {
-      await queryClient.invalidateQueries({
-        queryKey: ["product-wishlist-status", id],
-      });
-
-      await queryClient.invalidateQueries({
-        queryKey: ["wishlist"],
-      });
-
-      setWishlistMessage(message);
-      toast.success(message);
-    },
-
-    onError: (error) => {
-      console.error("Wishlist error:", error);
-
-      const message = getErrorMessage(
-        error,
-        "Unable to update wishlist. Please try again.",
-      );
-
-      setWishlistMessage(message);
-      toast.error(message);
-    },
-  });
+  const wishlistMutation = useToggleWishlist();
 
   const handleWishlist = () => {
-    if (!localStorage.getItem("access")) {
+    if (!isLoggedIn || !currentUserId) {
       navigate("/login");
       return;
     }
 
+    if (!id) return;
+
     setWishlistMessage("");
-    wishlistMutation.mutate();
+
+    wishlistMutation.mutate(
+      {
+        userId: currentUserId,
+        productId: id,
+      },
+      {
+        onSuccess: (result) => {
+          const message =
+            result.message ||
+            (result.added
+              ? "Added to your wishlist!"
+              : "Removed from your wishlist.");
+
+          setWishlistMessage(message);
+          toast.success(message);
+        },
+        onError: (error) => {
+          console.error("Wishlist error:", error);
+
+          const message = getErrorMessage(
+            error,
+            "Unable to update wishlist. Please try again.",
+          );
+
+          setWishlistMessage(message);
+          toast.error(message);
+        },
+      },
+    );
   };
 
   // ==========================================
   // REVIEW MUTATIONS
   // ==========================================
 
-  const refreshReviews = async () => {
-    await queryClient.invalidateQueries({
-      queryKey: ["product-reviews", id],
-    });
-  };
-
-  const reviewMutation = useMutation<
-    ReviewMutationResult,
-    Error,
-    ReviewFormData
-  >({
-    mutationFn: async (formData) => {
-      const payload = {
-        product: Number(id),
-        rating: Number(formData.rating),
-        comment: formData.comment.trim(),
-      };
-
-      if (editingReview) {
-        const response = await API.patch<Review>(
-          `reviews/${editingReview.id}/`,
-          payload,
-        );
-
-        return {
-          data: response.data,
-          message: "Your review was updated successfully.",
-        };
-      }
-
-      const response = await API.post<Review>("reviews/", payload);
-
-      return {
-        data: response.data,
-        message: "Your review was submitted successfully.",
-      };
-    },
-
-    onSuccess: async (result) => {
-      setEditingReview(null);
-      reset(reviewDefaultValues);
-
-      setReviewMessage(result.message);
-      setReviewError(false);
-
-      await refreshReviews();
-      toast.success(result.message);
-    },
-
-    onError: (error) => {
-      console.error("Review submission error:", error);
-
-      const axiosError = error as AxiosError<ApiErrorData>;
-      const data = axiosError.response?.data;
-
-      if (data && typeof data === "object" && !data.detail) {
-        (["rating", "comment"] as const).forEach((field) => {
-          const messages = data[field];
-
-          if (messages !== undefined) {
-            setError(field, {
-              type: "server",
-              message: Array.isArray(messages)
-                ? String(messages[0])
-                : String(messages),
-            });
-          }
-        });
-      }
-
-      const message = getErrorMessage(
-        error,
-        "Unable to submit your review.",
-      );
-
-      setReviewError(true);
-      setReviewMessage(message);
-      toast.error(message);
-    },
-  });
+  const reviewMutation = useSaveReview(id || "");
+  const deleteReviewMutation = useDeleteReview(id || "");
 
   const handleReviewSubmit = (formData: ReviewFormData) => {
-    if (!localStorage.getItem("access")) {
+    if (!isLoggedIn) {
       navigate("/login");
       return;
     }
@@ -730,7 +429,57 @@ function ProductDetails() {
     setReviewError(false);
     setReviewMessage("");
 
-    reviewMutation.mutate(formData);
+    reviewMutation.mutate(
+      {
+        reviewId: editingReview?.id,
+        formData,
+      },
+      {
+        onSuccess: () => {
+          const message = editingReview
+            ? "Your review was updated successfully."
+            : "Your review was submitted successfully.";
+
+          setEditingReview(null);
+          reset(reviewDefaultValues);
+
+          setReviewMessage(message);
+          setReviewError(false);
+
+          toast.success(message);
+        },
+        onError: (error) => {
+          console.error("Review submission error:", error);
+
+          const axiosError = error as AxiosError<ApiErrorData>;
+          const data = axiosError.response?.data;
+
+          if (data && typeof data === "object" && !data.detail) {
+            (["rating", "comment"] as const).forEach((field) => {
+              const messages = data[field];
+
+              if (messages !== undefined) {
+                setError(field, {
+                  type: "server",
+                  message: Array.isArray(messages)
+                    ? String(messages[0])
+                    : String(messages),
+                });
+              }
+            });
+          }
+
+          const message = getErrorMessage(
+            error,
+            "Unable to submit your review.",
+          );
+
+          setReviewError(true);
+          setReviewMessage(message);
+          toast.error(message);
+        },
+      },
+    );
   };
 
   // ==========================================
@@ -753,44 +502,8 @@ function ProductDetails() {
   };
 
   // ==========================================
-  // DELETE REVIEW MUTATION
+  // DELETE REVIEW
   // ==========================================
-
-  const deleteReviewMutation = useMutation<
-    Id,
-    Error,
-    Id
-  >({
-    mutationFn: async (reviewId) => {
-      await API.delete(`reviews/${reviewId}/`);
-      return reviewId;
-    },
-
-    onSuccess: async () => {
-      await refreshReviews();
-
-      setEditingReview(null);
-      reset(reviewDefaultValues);
-
-      setReviewMessage("Your review was deleted successfully.");
-      setReviewError(false);
-
-      toast.success("Your review was deleted successfully.");
-    },
-
-    onError: (error) => {
-      console.error("Delete review error:", error);
-
-      const message = getErrorMessage(
-        error,
-        "Unable to delete your review.",
-      );
-
-      setReviewMessage(message);
-      setReviewError(true);
-      toast.error(message);
-    },
-  });
 
   const handleDeleteReview = (reviewId: Id) => {
     const confirmed = window.confirm(
@@ -799,11 +512,46 @@ function ProductDetails() {
 
     if (!confirmed) return;
 
-    deleteReviewMutation.mutate(reviewId);
+    deleteReviewMutation.mutate(reviewId, {
+      onSuccess: () => {
+        setEditingReview(null);
+        reset(reviewDefaultValues);
+
+        setReviewMessage(
+          "Your review was deleted successfully.",
+        );
+        setReviewError(false);
+
+        toast.success(
+          "Your review was deleted successfully.",
+        );
+      },
+      onError: (error) => {
+        console.error("Delete review error:", error);
+
+        const message = getErrorMessage(
+          error,
+          "Unable to delete your review.",
+        );
+
+        setReviewMessage(message);
+        setReviewError(true);
+        toast.error(message);
+      },
+    });
   };
 
-  const averageRating = Number(productRating?.average_rating || 0);
-  const totalReviews = Number(productRating?.total_reviews || 0);
+  // ==========================================
+  // RATING
+  // ==========================================
+
+  const averageRating = Number(
+    productRating?.average_rating || 0,
+  );
+
+  const totalReviews = Number(
+    productRating?.total_reviews || 0,
+  );
 
   // ==========================================
   // LOADING
@@ -815,7 +563,10 @@ function ProductDetails() {
         <Navbar />
 
         <div className="flex min-h-[70vh] items-center justify-center bg-[#f4efe4]">
-          <LoaderCircle size={35} className="animate-spin text-[#1f5c46]" />
+          <LoaderCircle
+            size={35}
+            className="animate-spin text-[#1f5c46]"
+          />
         </div>
       </>
     );
@@ -850,7 +601,11 @@ function ProductDetails() {
     );
   }
 
-  const currentImage = images[selectedImage]?.image;
+  const currentImage = images[selectedImage]?.image_url;
+
+  // ==========================================
+  // MAIN UI
+  // ==========================================
 
   return (
     <>
@@ -874,7 +629,9 @@ function ProductDetails() {
 
             <span>/</span>
 
-            <span className="font-medium text-[#10261f]">{product.name}</span>
+            <span className="font-medium text-[#10261f]">
+              {product.name}
+            </span>
           </div>
 
           <Link
@@ -900,7 +657,10 @@ function ProductDetails() {
                   />
                 ) : (
                   <div className="flex h-full w-full items-center justify-center">
-                    <ShoppingBag size={65} className="text-[#a5b9b1]" />
+                    <ShoppingBag
+                      size={65}
+                      className="text-[#a5b9b1]"
+                    />
                   </div>
                 )}
 
@@ -916,12 +676,17 @@ function ProductDetails() {
                   className="absolute right-5 top-5 flex h-12 w-12 items-center justify-center rounded-full border border-[#f4efe4] bg-white text-[#1f5c46] shadow-sm transition hover:scale-105 hover:text-red-500 disabled:opacity-50"
                 >
                   {wishlistMutation.isPending ? (
-                    <LoaderCircle size={20} className="animate-spin" />
+                    <LoaderCircle
+                      size={20}
+                      className="animate-spin"
+                    />
                   ) : (
                     <Heart
                       size={21}
                       className={
-                        isWishlisted ? "fill-red-500 text-red-500" : ""
+                        isWishlisted
+                          ? "fill-red-500 text-red-500"
+                          : ""
                       }
                     />
                   )}
@@ -937,15 +702,17 @@ function ProductDetails() {
                       type="button"
                       key={image.id}
                       onClick={() => setSelectedImage(index)}
-                      className={`relative aspect-[4/5] w-full overflow-hidden rounded-2xl border bg-[#f4efe4] transition ${
-                        selectedImage === index
+                      className={`relative aspect-[4/5] w-full overflow-hidden rounded-2xl border bg-[#f4efe4] transition ${selectedImage === index
                           ? "border-2 border-[#1f5c46]"
                           : "border-[#dfe5d6] hover:border-[#a5c9bb]"
-                      }`}
+                        }`}
                     >
                       <img
-                        src={getImageUrl(image.image)}
-                        alt={`${product.name} ${index + 1}`}
+                        src={getImageUrl(image.image_url)}
+                        alt={
+                          image.alt_text ||
+                          `${product.name} ${index + 1}`
+                        }
                         className="absolute inset-0 h-full w-full object-cover object-center"
                       />
                     </button>
@@ -1001,11 +768,10 @@ function ProductDetails() {
 
               <div className="mt-5 flex flex-wrap items-center gap-3">
                 <span
-                  className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
-                    inStock
+                  className={`rounded-full px-3 py-1.5 text-xs font-semibold ${inStock
                       ? "bg-[#f4efe4] text-[#1f5c46]"
                       : "bg-red-50 text-red-600"
-                  }`}
+                    }`}
                 >
                   {inStock ? "In Stock" : "Unavailable"}
                 </span>
@@ -1020,7 +786,9 @@ function ProductDetails() {
               <div className="mt-6 flex items-end gap-3">
                 <p className="text-3xl font-bold tracking-tight text-[#10261f]">
                   ₹
-                  {Number(product.price || 0).toLocaleString("en-IN", {
+                  {Number(
+                    selectedVariant?.price ?? product.price ?? 0,
+                  ).toLocaleString("en-IN", {
                     minimumFractionDigits: 2,
                     maximumFractionDigits: 2,
                   })}
@@ -1046,7 +814,7 @@ function ProductDetails() {
                     Select variant
                   </h3>
 
-                  {selectedVariant && (
+                  {selectedVariant?.sku && (
                     <span className="text-xs text-[#82958e]">
                       {selectedVariant.sku}
                     </span>
@@ -1057,17 +825,12 @@ function ProductDetails() {
                   <div className="flex flex-wrap gap-3">
                     {variants.map((variant) => {
                       const isSelected =
-                        Number(selectedVariant?.id) === Number(variant.id);
+                        String(selectedVariant?.id) ===
+                        String(variant.id);
 
-                      const variantStock = inventory
-                        .filter(
-                          (item) => Number(item.variant) === Number(variant.id),
-                        )
-                        .reduce(
-                          (total, item) =>
-                            total + Number(item.stock_quantity || 0),
-                          0,
-                        );
+                      const variantStock = Number(
+                        variant.stock || 0,
+                      );
 
                       const hasStock = variantStock > 0;
 
@@ -1076,15 +839,18 @@ function ProductDetails() {
                           type="button"
                           key={variant.id}
                           disabled={!hasStock}
-                          onClick={() => handleVariantChange(variant)}
-                          className={`min-w-28 rounded-xl border px-4 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-40 ${
-                            isSelected
+                          onClick={() =>
+                            handleVariantChange(variant)
+                          }
+                          className={`min-w-28 rounded-xl border px-4 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-40 ${isSelected
                               ? "border-[#1f5c46] bg-[#f4efe4] ring-1 ring-[#1f5c46]"
                               : "border-[#dfe5d6] bg-white hover:border-[#1f5c46]"
-                          }`}
+                            }`}
                         >
                           <span className="block text-xs font-bold text-[#10261f]">
-                            {variant.size || "Standard"}
+                            {variant.size ||
+                              variant.name ||
+                              "Standard"}
                           </span>
 
                           <span className="mt-1 block text-xs capitalize text-[#82958e]">
@@ -1092,9 +858,10 @@ function ProductDetails() {
                           </span>
 
                           <span
-                            className={`mt-2 block text-[10px] ${
-                              hasStock ? "text-[#1f5c46]" : "text-red-500"
-                            }`}
+                            className={`mt-2 block text-[10px] ${hasStock
+                                ? "text-[#1f5c46]"
+                                : "text-red-500"
+                              }`}
                           >
                             {hasStock
                               ? `${variantStock} available`
@@ -1133,13 +900,17 @@ function ProductDetails() {
               {/* QUANTITY */}
 
               <div className="mt-7">
-                <h3 className="mb-3 text-sm font-bold">Quantity</h3>
+                <h3 className="mb-3 text-sm font-bold">
+                  Quantity
+                </h3>
 
                 <div className="inline-flex items-center rounded-full border border-[#dfe5d6] bg-white">
                   <button
                     type="button"
                     onClick={() =>
-                      setQuantity((previous) => Math.max(1, previous - 1))
+                      setQuantity((previous) =>
+                        Math.max(1, previous - 1),
+                      )
                     }
                     disabled={quantity <= 1}
                     className="p-3.5 text-[#1f5c46] disabled:opacity-30"
@@ -1170,11 +941,10 @@ function ProductDetails() {
 
               {cartMessage && (
                 <div
-                  className={`mt-5 rounded-xl border px-4 py-3 text-sm ${
-                    cartError
+                  className={`mt-5 rounded-xl border px-4 py-3 text-sm ${cartError
                       ? "border-red-200 bg-red-50 text-red-600"
                       : "border-[#dfe5d6] bg-[#f4efe4] text-[#1f5c46]"
-                  }`}
+                    }`}
                 >
                   {cartMessage}
                 </div>
@@ -1200,12 +970,17 @@ function ProductDetails() {
                   className="flex min-h-[56px] items-center justify-center gap-3 rounded-full bg-[#10261f] px-5 text-sm font-semibold text-white shadow-md transition hover:bg-[#1f5c46] disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {addToCartMutation.isPending ? (
-                    <LoaderCircle size={19} className="animate-spin" />
+                    <LoaderCircle
+                      size={19}
+                      className="animate-spin"
+                    />
                   ) : (
                     <ShoppingCart size={19} />
                   )}
 
-                  {addToCartMutation.isPending ? "Adding..." : "Add to Cart"}
+                  {addToCartMutation.isPending
+                    ? "Adding..."
+                    : "Add to Cart"}
                 </button>
 
                 <button
@@ -1219,12 +994,17 @@ function ProductDetails() {
                   className="flex min-h-[56px] items-center justify-center gap-3 rounded-full border-2 border-[#1f5c46] bg-white px-5 text-sm font-bold text-[#1f5c46] transition hover:bg-[#1f5c46] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   {buyNowMutation.isPending ? (
-                    <LoaderCircle size={19} className="animate-spin" />
+                    <LoaderCircle
+                      size={19}
+                      className="animate-spin"
+                    />
                   ) : (
                     <Zap size={19} />
                   )}
 
-                  {buyNowMutation.isPending ? "Processing..." : "Buy Now"}
+                  {buyNowMutation.isPending
+                    ? "Processing..."
+                    : "Buy Now"}
                 </button>
               </div>
 
@@ -1237,43 +1017,69 @@ function ProductDetails() {
                 className="mt-4 flex w-full items-center justify-center gap-2 rounded-full border border-[#dfe5d6] bg-white py-3.5 text-sm font-semibold text-[#1f5c46] transition hover:border-[#1f5c46] disabled:opacity-50"
               >
                 {wishlistMutation.isPending ? (
-                  <LoaderCircle size={18} className="animate-spin" />
+                  <LoaderCircle
+                    size={18}
+                    className="animate-spin"
+                  />
                 ) : (
                   <Heart
                     size={18}
-                    className={isWishlisted ? "fill-red-500 text-red-500" : ""}
+                    className={
+                      isWishlisted
+                        ? "fill-red-500 text-red-500"
+                        : ""
+                    }
                   />
                 )}
 
-                {isWishlisted ? "Remove from Wishlist" : "Add to Wishlist"}
+                {isWishlisted
+                  ? "Remove from Wishlist"
+                  : "Add to Wishlist"}
               </button>
 
               {/* SERVICE BENEFITS */}
 
               <div className="mt-8 grid grid-cols-3 gap-3 border-t border-[#dfe5d6] pt-6">
                 <div className="text-center">
-                  <Truck size={22} className="mx-auto text-[#1f5c46]" />
+                  <Truck
+                    size={22}
+                    className="mx-auto text-[#1f5c46]"
+                  />
+
                   <p className="mt-2 text-[10px] font-bold text-[#10261f]">
                     Delivery
                   </p>
-                  <p className="mt-1 text-[10px] text-[#82958e]">At checkout</p>
+
+                  <p className="mt-1 text-[10px] text-[#82958e]">
+                    At checkout
+                  </p>
                 </div>
 
                 <div className="text-center">
-                  <ShieldCheck size={22} className="mx-auto text-[#1f5c46]" />
+                  <ShieldCheck
+                    size={22}
+                    className="mx-auto text-[#1f5c46]"
+                  />
+
                   <p className="mt-2 text-[10px] font-bold text-[#10261f]">
                     Secure Order
                   </p>
+
                   <p className="mt-1 text-[10px] text-[#82958e]">
                     Safe checkout
                   </p>
                 </div>
 
                 <div className="text-center">
-                  <RefreshCw size={22} className="mx-auto text-[#1f5c46]" />
+                  <RefreshCw
+                    size={22}
+                    className="mx-auto text-[#1f5c46]"
+                  />
+
                   <p className="mt-2 text-[10px] font-bold text-[#10261f]">
                     Easy Support
                   </p>
+
                   <p className="mt-1 text-[10px] text-[#82958e]">
                     Customer care
                   </p>
@@ -1355,7 +1161,9 @@ function ProductDetails() {
 
                 <div>
                   <h3 className="font-semibold text-[#10261f]">
-                    {editingReview ? "Edit your review" : "Write a review"}
+                    {editingReview
+                      ? "Edit your review"
+                      : "Write a review"}
                   </h3>
 
                   <p className="mt-1 text-xs text-[#82958e]">
@@ -1364,7 +1172,7 @@ function ProductDetails() {
                 </div>
               </div>
 
-              {!localStorage.getItem("access") ? (
+              {!isLoggedIn ? (
                 <div className="mt-6 rounded-2xl bg-[#f4efe4] p-5">
                   <p className="text-sm text-[#1f5c46]">
                     Please log in to view customer reviews and write your own
@@ -1446,11 +1254,10 @@ function ProductDetails() {
 
                   {reviewMessage && (
                     <div
-                      className={`mt-4 rounded-xl px-4 py-3 text-sm ${
-                        reviewError
+                      className={`mt-4 rounded-xl px-4 py-3 text-sm ${reviewError
                           ? "bg-red-50 text-red-600"
                           : "bg-[#f4efe4] text-[#1f5c46]"
-                      }`}
+                        }`}
                     >
                       {reviewMessage}
                     </div>
@@ -1463,7 +1270,10 @@ function ProductDetails() {
                       className="flex items-center gap-2 rounded-full bg-[#10261f] px-7 py-3.5 text-sm font-semibold text-white transition hover:bg-[#1f5c46] disabled:opacity-50"
                     >
                       {reviewMutation.isPending && (
-                        <LoaderCircle size={17} className="animate-spin" />
+                        <LoaderCircle
+                          size={17}
+                          className="animate-spin"
+                        />
                       )}
 
                       {reviewMutation.isPending
@@ -1513,7 +1323,7 @@ function ProductDetails() {
                     className="animate-spin text-[#1f5c46]"
                   />
                 </div>
-              ) : !localStorage.getItem("access") ? (
+              ) : !isLoggedIn ? (
                 <div className="rounded-2xl bg-white p-8 text-center">
                   <p className="text-sm text-[#82958e]">
                     Log in to view individual customer reviews.
@@ -1521,7 +1331,10 @@ function ProductDetails() {
                 </div>
               ) : reviews.length === 0 ? (
                 <div className="rounded-2xl border border-dashed border-[#dfe5d6] bg-white p-10 text-center">
-                  <MessageSquare size={35} className="mx-auto text-[#a5b9b1]" />
+                  <MessageSquare
+                    size={35}
+                    className="mx-auto text-[#a5b9b1]"
+                  />
 
                   <h4 className="mt-4 font-semibold text-[#10261f]">
                     No reviews yet
@@ -1535,7 +1348,8 @@ function ProductDetails() {
                 <div className="grid gap-5">
                   {reviews.map((review) => {
                     const isOwner =
-                      Number(review.user) === Number(currentUserId);
+                      currentUserId !== null &&
+                      String(review.user) === currentUserId;
 
                     return (
                       <article
@@ -1551,18 +1365,20 @@ function ProductDetails() {
 
                               <div>
                                 <h4 className="text-sm font-semibold text-[#10261f]">
-                                  {isOwner ? "Your review" : "Customer"}
+                                  {isOwner
+                                    ? "Your review"
+                                    : "Customer"}
                                 </h4>
 
                                 <p className="mt-1 text-xs text-[#82958e]">
                                   {review.created_at
                                     ? new Date(
-                                        review.created_at,
-                                      ).toLocaleDateString("en-IN", {
-                                        day: "numeric",
-                                        month: "short",
-                                        year: "numeric",
-                                      })
+                                      review.created_at,
+                                    ).toLocaleDateString("en-IN", {
+                                      day: "numeric",
+                                      month: "short",
+                                      year: "numeric",
+                                    })
                                     : ""}
                                 </p>
                               </div>
@@ -1588,7 +1404,9 @@ function ProductDetails() {
                               <Button
                                 type="button"
                                 variant="outline"
-                                onClick={() => handleEditReview(review)}
+                                onClick={() =>
+                                  handleEditReview(review)
+                                }
                                 className="flex items-center gap-1 rounded-lg bg-[#f4efe4] px-3 py-2 text-xs font-semibold text-[#1f5c46] hover:bg-[#dfe5d6]"
                               >
                                 <Pencil size={14} />
@@ -1598,8 +1416,12 @@ function ProductDetails() {
                               <Button
                                 type="button"
                                 variant="outline"
-                                disabled={deleteReviewMutation.isPending}
-                                onClick={() => handleDeleteReview(review.id)}
+                                disabled={
+                                  deleteReviewMutation.isPending
+                                }
+                                onClick={() =>
+                                  handleDeleteReview(review.id)
+                                }
                                 className="flex items-center gap-1 rounded-lg border-red-100 bg-red-50 px-3 py-2 text-xs font-semibold text-red-500 hover:bg-red-100"
                               >
                                 {deleteReviewMutation.isPending ? (
@@ -1617,7 +1439,8 @@ function ProductDetails() {
                         </div>
 
                         <p className="mt-5 whitespace-pre-line text-sm leading-7 text-[#71877f]">
-                          {review.comment || "No written comment provided."}
+                          {review.comment ||
+                            "No written comment provided."}
                         </p>
                       </article>
                     );

@@ -1,12 +1,12 @@
 
 import { useEffect, useMemo, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useNavigate } from "react-router-dom";
 import { useForm, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import type { AxiosError } from "axios";
 import toast from "react-hot-toast";
+
 import {
   MapPin,
   Plus,
@@ -25,104 +25,29 @@ import {
 } from "lucide-react";
 
 import Navbar from "../../components/Navbar";
-import API from "../../api/axios";
+
+import {
+  useCheckoutData,
+  useAddDeliveryAddress,
+  usePlaceOrder,
+} from "../../service/checkout/useCheckout";
+
+import { getCheckoutImageUrl } from "../../service/checkout/checkoutApi";
+
+import type {
+  AddressFormData,
+  ApiErrorData,
+  CartItem,
+  Coupon,
+} from "../../service/checkout/types";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 
-// TYPES
-interface AddressFormData {
-  full_name: string;
-  phone: string;
-  address_line: string;
-  city: string;
-  state: string;
-  pincode: string;
-  country: string;
-}
-
-interface Address extends AddressFormData {
-  id: number | string;
-}
-
-interface Product {
-  id: number | string;
-  name: string;
-  price?: number | string | null;
-}
-
-interface ProductVariant {
-  id: number | string;
-  product: number | string;
-  colour?: string | null;
-  size?: string | null;
-}
-
-interface ProductImage {
-  id: number | string;
-  product: number | string;
-  image?: string | null;
-}
-
-interface Cart {
-  id: number | string;
-  user: number | string;
-}
-
-interface CartItem {
-  id: number | string;
-  cart: number | string;
-  variant: number | string;
-  quantity: number | string;
-  variantDetails: ProductVariant | null;
-  productDetails: Product | null;
-  image: string;
-}
-
-interface Coupon {
-  id: number | string;
-  code: string;
-  discount_percentage: number | string;
-  is_active: boolean;
-  expiry_date?: string | null;
-}
-
-interface CheckoutData {
-  addresses: Address[];
-  coupons: Coupon[];
-  cartItems: CartItem[];
-}
-
-interface ApiList<T> {
-  results?: T[];
-}
-
-interface ApiErrorData {
-  detail?: string;
-  [key: string]: unknown;
-}
-
-
-
-interface PlaceOrderVariables {
-  address: Address;
-  items: CartItem[];
-  paymentMethod: string;
-}
-
-interface CreatedOrder {
-  id: number | string;
-  [key: string]: unknown;
-}
-
-interface PlaceOrderResult {
-  createdOrder: CreatedOrder;
-  actualFailures: { result: PromiseRejectedResult; item: CartItem }[];
-}
-
 // ADDRESS VALIDATION
+
 const addressSchema = z.object({
   full_name: z.string().trim().min(1, "Please enter your full name."),
   phone: z.string().trim().min(1, "Please enter your phone number."),
@@ -148,134 +73,11 @@ const emptyAddress: AddressFormData = {
   country: "India",
 };
 
-// API RESPONSE HELPER
-
-
-const getList = <T,>(
-  response: { data: T[] | ApiList<T> },
-): T[] => {
-  const data = response.data;
-
-  return Array.isArray(data) ? data : data.results || [];
-};
-
-// GET LOGGED-IN USER
-const getLoggedInUserId = (): number | null => {
-  try {
-    const token = localStorage.getItem("access");
-    if (!token) return null;
-
-    const payload = token.split(".")[1];
-    if (!payload) return null;
-
-    const decoded = JSON.parse(
-      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
-    ) as { user_id?: number | string };
-
-    return decoded.user_id ? Number(decoded.user_id) : null;
-  } catch {
-    return null;
-  }
-};
-
-// IMAGE URL HELPER
-const getImageUrl = (path?: string | null): string => {
-  if (!path) return "";
-  if (path.startsWith("http")) return path;
-
-  return `${API.defaults.baseURL}${path.replace(/^\/+/, "")}`;
-};
-
-// FETCH CHECKOUT DATA
-const fetchCheckoutData = async (): Promise<CheckoutData> => {
-  const [
-    addressRes,
-    cartRes,
-    cartItemsRes,
-    productsRes,
-    variantsRes,
-    imagesRes,
-    couponsRes,
-  ] = await Promise.all([
-    API.get<Address[] | ApiList<Address>>("addresses/"),
-    API.get<Cart[] | ApiList<Cart>>("carts/"),
-    API.get<CartItem[] | ApiList<CartItem>>("cart-items/"),
-    API.get<Product[] | ApiList<Product>>("products/"),
-    API.get<ProductVariant[] | ApiList<ProductVariant>>("product-variants/"),
-    API.get<ProductImage[] | ApiList<ProductImage>>("product-images/"),
-    API.get<Coupon[] | ApiList<Coupon>>("coupons/").catch((error: unknown) => {
-      const axiosError = error as AxiosError<ApiErrorData>;
-
-      console.error(
-        "Coupons API Error:",
-        axiosError.response?.data || axiosError.message,
-      );
-
-      return { data: [] as Coupon[] };
-    }),
-  ]);
-
-  const addresses = getList(addressRes);
-  const carts = getList(cartRes);
-  const allItems = getList(cartItemsRes);
-  const products = getList(productsRes);
-  const variants = getList(variantsRes);
-  const images = getList(imagesRes);
-  const coupons = getList(couponsRes);
-
-  const userId = getLoggedInUserId();
-
-  const customerCart = carts.find(
-    (cart) => Number(cart.user) === userId,
-  );
-
-  if (!customerCart) {
-    return {
-      addresses,
-      coupons,
-      cartItems: [],
-    };
-  }
-
-  const customerItems = allItems.filter(
-    (item) => Number(item.cart) === Number(customerCart.id),
-  );
-
-  const cartItems: CartItem[] = customerItems
-    .map((item) => {
-      const variant = variants.find(
-        (v) => Number(v.id) === Number(item.variant),
-      );
-
-      const product = products.find(
-        (p) => Number(p.id) === Number(variant?.product),
-      );
-
-      const productImage = images.find(
-        (image) => Number(image.product) === Number(product?.id),
-      );
-
-      return {
-        ...item,
-        variantDetails: variant || null,
-        productDetails: product || null,
-        image: productImage?.image || "",
-      };
-    })
-    .filter((item) => item.productDetails !== null);
-
-  return {
-    addresses,
-    coupons,
-    cartItems,
-  };
-};
-
 function Checkout() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
   // LOCAL STATES
+
   const [selectedAddress, setSelectedAddress] = useState("");
   const [showAddressForm, setShowAddressForm] = useState(false);
   const [paymentMethod, setPaymentMethod] = useState("COD");
@@ -283,6 +85,7 @@ function Checkout() {
   const [appliedCoupon, setAppliedCoupon] = useState<Coupon | null>(null);
 
   // REACT HOOK FORM + ZOD
+
   const {
     register,
     handleSubmit,
@@ -296,208 +99,40 @@ function Checkout() {
   });
 
   // TANSTACK QUERY
+
   const {
     data: checkoutData,
     isPending: loading,
     isError,
-    error,
+    error: queryError,
     refetch,
     isFetching,
-  } = useQuery<CheckoutData, AxiosError<ApiErrorData>>({
-    queryKey: ["checkout-data"],
-    queryFn: fetchCheckoutData,
-    staleTime: 1000 * 60 * 2,
-  });
+  } = useCheckoutData();
+
+  const error = queryError as AxiosError<ApiErrorData> | null;
 
   const addresses = checkoutData?.addresses || [];
-  const cartItems = checkoutData?.cartItems || [];
+  const cartItems: CartItem[] = checkoutData?.cartItems || [];
   const coupons = checkoutData?.coupons || [];
 
+  // ADDRESS AND ORDER MUTATIONS
+
+  const addAddressMutation = useAddDeliveryAddress();
+  const placeOrderMutation = usePlaceOrder();
+
+  const savingAddress = addAddressMutation.isPending;
+  const placingOrder = placeOrderMutation.isPending;
+
   // AUTO SELECT FIRST ADDRESS
+
   useEffect(() => {
     if (addresses.length > 0 && !selectedAddress) {
       setSelectedAddress(String(addresses[0].id));
     }
   }, [addresses, selectedAddress]);
 
-  // ADD ADDRESS MUTATION
-  const addAddressMutation = useMutation<
-    Address,
-    AxiosError<ApiErrorData>,
-    AddressFormData
-  >({
-    mutationFn: async (newAddress) => {
-      const response = await API.post<Address>("addresses/", newAddress);
-      return response.data;
-    },
-
-    onSuccess: async (newAddress) => {
-      toast.success("Address added successfully.");
-
-      await queryClient.invalidateQueries({
-        queryKey: ["checkout-data"],
-      });
-
-      if (newAddress?.id) {
-        setSelectedAddress(String(newAddress.id));
-      }
-
-      reset(emptyAddress);
-      setShowAddressForm(false);
-    },
-
-    onError: (error) => {
-      console.error("Add address error:", error.response?.data || error);
-
-      const data = error.response?.data;
-
-      if (data && typeof data === "object" && !data.detail) {
-        Object.entries(data).forEach(([field, messages]) => {
-          if (field in emptyAddress) {
-            setError(field as AddressFieldName, {
-              type: "server",
-              message: Array.isArray(messages)
-                ? String(messages[0])
-                : String(messages),
-            });
-          }
-        });
-      }
-
-      const firstError =
-        data && typeof data === "object"
-          ? Object.values(data).flat()[0]
-          : null;
-
-      toast.error(
-        typeof firstError === "string"
-          ? firstError
-          : data?.detail || "Unable to save your address.",
-      );
-    },
-  });
-
-  // PLACE ORDER MUTATION
-  const placeOrderMutation = useMutation<
-    PlaceOrderResult,
-    AxiosError<ApiErrorData> | Error,
-    PlaceOrderVariables
-  >({
-    mutationFn: async ({ address, items }) => {
-      const orderResponse = await API.post<CreatedOrder>("orders/", {
-        address_id: Number(address.id),
-      });
-
-      const createdOrder = orderResponse.data;
-
-      if (!createdOrder?.id) {
-        throw new Error("Order was created but its details were not returned.");
-      }
-
-      // CLEAR CART AFTER SUCCESSFUL ORDER CREATION
-      const deleteResults = await Promise.allSettled(
-        items.map((item) => API.delete(`cart-items/${item.id}/`)),
-      );
-
-      const failedDeletes = deleteResults
-        .map((result, index) => ({
-          result,
-          item: items[index],
-        }))
-        .filter(
-          (entry): entry is {
-            result: PromiseRejectedResult;
-            item: CartItem;
-          } => entry.result.status === "rejected",
-        );
-
-      const actualFailures = failedDeletes.filter(({ result, item }) => {
-        const reason = result.reason as AxiosError<unknown>;
-        const errorData = reason?.response?.data;
-
-        const errorMessage =
-          typeof errorData === "string"
-            ? errorData
-            : JSON.stringify(errorData || "");
-
-        const alreadyDeleted =
-          reason?.response?.status === 404 ||
-          errorMessage.includes("DoesNotExist") ||
-          errorMessage.includes("CartItem matching query does not exist");
-
-        if (alreadyDeleted) {
-          console.log(`Cart item ${item.id} was already deleted.`);
-        }
-
-        return !alreadyDeleted;
-      });
-
-      return {
-        createdOrder,
-        actualFailures,
-      };
-    },
-
-    onSuccess: async ({ createdOrder, actualFailures }, variables) => {
-      toast.success("Your order has been placed!");
-
-      if (actualFailures.length > 0) {
-        console.error("Cart clearing failures:", actualFailures);
-        toast.error("Order placed, but some cart items could not be cleared.");
-      }
-
-      await Promise.all([
-        queryClient.invalidateQueries({
-          queryKey: ["checkout-data"],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["cart-page"],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["cart-drawer"],
-        }),
-        queryClient.invalidateQueries({
-          queryKey: ["navbar-cart-count"],
-        }),
-      ]);
-
-      window.dispatchEvent(new Event("cartUpdated"));
-
-      navigate("/order-confirmation", {
-        replace: true,
-        state: {
-          order: createdOrder,
-          paymentMethod: variables.paymentMethod,
-        },
-      });
-    },
-
-    onError: (error) => {
-      const axiosError = error as AxiosError<ApiErrorData>;
-      console.error(
-        "Order placement error:",
-        axiosError.response?.data || error,
-      );
-
-      const data = axiosError.response?.data;
-
-      const firstError =
-        data && typeof data === "object"
-          ? Object.values(data).flat()[0]
-          : null;
-
-      toast.error(
-        typeof firstError === "string"
-          ? firstError
-          : data?.detail || error.message || "Unable to place your order.",
-      );
-    },
-  });
-
-  const savingAddress = addAddressMutation.isPending;
-  const placingOrder = placeOrderMutation.isPending;
-
   // PRICE CALCULATIONS
+
   const subtotal = useMemo(
     () =>
       cartItems.reduce(
@@ -526,8 +161,53 @@ function Checkout() {
   );
 
   // ADD ADDRESS
+
   const handleAddAddress: SubmitHandler<AddressFormData> = (formData) => {
-    addAddressMutation.mutate(formData);
+    addAddressMutation.mutate(formData, {
+      onSuccess: (newAddress) => {
+        toast.success("Address added successfully.");
+
+        if (newAddress?.id) {
+          setSelectedAddress(String(newAddress.id));
+        }
+
+        reset(emptyAddress);
+        setShowAddressForm(false);
+      },
+
+      onError: (error) => {
+        console.error(
+          "Add address error:",
+          error.response?.data || error,
+        );
+
+        const data = error.response?.data;
+
+        if (data && typeof data === "object" && !data.detail) {
+          Object.entries(data).forEach(([field, messages]) => {
+            if (field in emptyAddress) {
+              setError(field as AddressFieldName, {
+                type: "server",
+                message: Array.isArray(messages)
+                  ? String(messages[0])
+                  : String(messages),
+              });
+            }
+          });
+        }
+
+        const firstError =
+          data && typeof data === "object"
+            ? Object.values(data).flat()[0]
+            : null;
+
+        toast.error(
+          typeof firstError === "string"
+            ? firstError
+            : data?.detail || "Unable to save your address.",
+        );
+      },
+    });
   };
 
   const handleCloseAddressForm = () => {
@@ -536,6 +216,7 @@ function Checkout() {
   };
 
   // APPLY COUPON
+
   const handleApplyCoupon = () => {
     if (!couponCode.trim()) {
       toast.error("Please enter a coupon code.");
@@ -548,7 +229,8 @@ function Checkout() {
     }
 
     const coupon = coupons.find(
-      (item) => item.code?.toUpperCase() === couponCode.trim().toUpperCase(),
+      (item) =>
+        item.code?.toUpperCase() === couponCode.trim().toUpperCase(),
     );
 
     if (!coupon) {
@@ -583,6 +265,7 @@ function Checkout() {
   };
 
   // REMOVE COUPON
+
   const handleRemoveCoupon = () => {
     setAppliedCoupon(null);
     setCouponCode("");
@@ -590,6 +273,7 @@ function Checkout() {
   };
 
   // PLACE ORDER
+
   const handlePlaceOrder = () => {
     if (!cartItems.length) {
       toast.error("Your cart is empty.");
@@ -620,21 +304,63 @@ function Checkout() {
       return;
     }
 
-    placeOrderMutation.mutate({
-      address: selectedAddressDetails,
-      items: cartItems,
-      paymentMethod,
-    });
+    placeOrderMutation.mutate(
+      {
+        address: selectedAddressDetails,
+        couponCode: appliedCoupon?.code || couponCode.trim() || "",
+      },
+      {
+        onSuccess: (createdOrder) => {
+          toast.success("Your order has been placed!");
+
+          navigate("/order-confirmation", {
+            replace: true,
+            state: {
+              order: createdOrder,
+              paymentMethod,
+            },
+          });
+        },
+
+        onError: (error) => {
+          const axiosError = error as AxiosError<ApiErrorData>;
+
+          console.error(
+            "Order placement error:",
+            axiosError.response?.data || error,
+          );
+
+          const data = axiosError.response?.data;
+
+          const firstError =
+            data && typeof data === "object"
+              ? Object.values(data).flat()[0]
+              : null;
+
+          toast.error(
+            typeof firstError === "string"
+              ? firstError
+              : data?.detail ||
+              error.message ||
+              "Unable to place your order.",
+          );
+        },
+      },
+    );
   };
 
   // LOADING SCREEN
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#f8faf8]">
         <Navbar />
 
         <div className="flex min-h-[65vh] flex-col items-center justify-center">
-          <LoaderCircle size={34} className="animate-spin text-[#1f5c46]" />
+          <LoaderCircle
+            size={34}
+            className="animate-spin text-[#1f5c46]"
+          />
 
           <p className="mt-4 text-sm text-gray-500">
             Preparing your checkout...
@@ -645,6 +371,7 @@ function Checkout() {
   }
 
   // ERROR SCREEN
+
   if (isError) {
     return (
       <div className="min-h-screen bg-[#f8faf8]">
@@ -669,7 +396,9 @@ function Checkout() {
             disabled={isFetching}
             className="mt-6 inline-flex items-center gap-2 rounded-full bg-[#10261f] px-7 py-3 text-sm font-semibold text-white hover:bg-[#1f5c46] disabled:opacity-60"
           >
-            {isFetching && <LoaderCircle size={16} className="animate-spin" />}
+            {isFetching && (
+              <LoaderCircle size={16} className="animate-spin" />
+            )}
             Try again
           </Button>
         </div>
@@ -682,6 +411,7 @@ function Checkout() {
       <Navbar />
 
       {/* HERO SECTION */}
+
       <section className="bg-[#10261f]">
         <div className="mx-auto max-w-7xl px-6 py-12 md:px-12 lg:px-20">
           <p className="text-xs font-semibold uppercase tracking-[0.3em] text-[#b8e3d5]">
@@ -712,6 +442,7 @@ function Checkout() {
       </section>
 
       {/* MAIN CONTENT */}
+
       <main className="mx-auto max-w-7xl px-6 py-10 md:px-12 lg:px-20">
         <Link
           to="/cart"
@@ -723,7 +454,10 @@ function Checkout() {
 
         {!cartItems.length ? (
           <div className="rounded-3xl border border-[#dfe5d6] bg-white px-6 py-16 text-center">
-            <ShoppingBag size={42} className="mx-auto text-[#1f5c46]" />
+            <ShoppingBag
+              size={42}
+              className="mx-auto text-[#1f5c46]"
+            />
 
             <h2 className="mt-5 font-serif text-3xl text-[#10261f]">
               Your bag is empty
@@ -743,7 +477,9 @@ function Checkout() {
         ) : (
           <div className="grid items-start gap-8 lg:grid-cols-3">
             <div className="space-y-7 lg:col-span-2">
+
               {/* DELIVERY ADDRESS */}
+
               <section className="rounded-2xl border border-[#dfe5d6] bg-white p-6 shadow-sm sm:p-7">
                 <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -765,7 +501,10 @@ function Checkout() {
 
                 {addresses.length === 0 ? (
                   <div className="rounded-xl border border-dashed border-[#dfe5d6] p-7 text-center">
-                    <Home size={30} className="mx-auto text-[#1f5c46]" />
+                    <Home
+                      size={30}
+                      className="mx-auto text-[#1f5c46]"
+                    />
 
                     <p className="mt-3 font-semibold text-[#10261f]">
                       No saved address
@@ -781,8 +520,8 @@ function Checkout() {
                       <label
                         key={address.id}
                         className={`flex cursor-pointer gap-4 rounded-xl border p-4 transition ${String(selectedAddress) === String(address.id)
-                          ? "border-[#1f5c46] bg-[#f4efe4]"
-                          : "border-gray-200 hover:border-[#b8d9cc]"
+                            ? "border-[#1f5c46] bg-[#f4efe4]"
+                            : "border-gray-200 hover:border-[#b8d9cc]"
                           }`}
                       >
                         <input
@@ -792,7 +531,9 @@ function Checkout() {
                           checked={
                             String(selectedAddress) === String(address.id)
                           }
-                          onChange={(e) => setSelectedAddress(e.target.value)}
+                          onChange={(e) =>
+                            setSelectedAddress(e.target.value)
+                          }
                           className="mt-1 accent-[#1f5c46]"
                         />
 
@@ -802,12 +543,13 @@ function Checkout() {
                               {address.full_name || "Name not provided"}
                             </span>
 
-                            {String(selectedAddress) === String(address.id) && (
-                              <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1f5c46]">
-                                <CheckCircle2 size={14} />
-                                Selected
-                              </span>
-                            )}
+                            {String(selectedAddress) ===
+                              String(address.id) && (
+                                <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#1f5c46]">
+                                  <CheckCircle2 size={14} />
+                                  Selected
+                                </span>
+                              )}
                           </div>
 
                           <p className="mt-2 text-sm leading-6 text-gray-500">
@@ -845,6 +587,7 @@ function Checkout() {
                 </Button>
 
                 {/* ADD ADDRESS FORM */}
+
                 {showAddressForm && (
                   <form
                     onSubmit={handleSubmit(handleAddAddress)}
@@ -918,7 +661,10 @@ function Checkout() {
                       className="mt-5 inline-flex items-center gap-2 rounded-full bg-[#10261f] px-6 py-3 text-sm font-semibold text-white hover:bg-[#1f5c46] disabled:opacity-60"
                     >
                       {savingAddress && (
-                        <LoaderCircle size={16} className="animate-spin" />
+                        <LoaderCircle
+                          size={16}
+                          className="animate-spin"
+                        />
                       )}
 
                       {savingAddress ? "Saving..." : "Save address"}
@@ -928,6 +674,7 @@ function Checkout() {
               </section>
 
               {/* PAYMENT METHOD */}
+
               <section className="rounded-2xl border border-[#dfe5d6] bg-white p-6 shadow-sm sm:p-7">
                 <div className="mb-6 flex items-center justify-between">
                   <div>
@@ -950,8 +697,8 @@ function Checkout() {
                 <div className="space-y-3">
                   <label
                     className={`flex cursor-pointer items-center gap-4 rounded-xl border p-5 transition ${paymentMethod === "COD"
-                      ? "border-[#1f5c46] bg-[#f4efe4]"
-                      : "border-gray-200 hover:border-[#b8d9cc]"
+                        ? "border-[#1f5c46] bg-[#f4efe4]"
+                        : "border-gray-200 hover:border-[#b8d9cc]"
                       }`}
                   >
                     <input
@@ -978,7 +725,10 @@ function Checkout() {
                     </div>
 
                     {paymentMethod === "COD" && (
-                      <CheckCircle2 size={20} className="text-[#1f5c46]" />
+                      <CheckCircle2
+                        size={20}
+                        className="text-[#1f5c46]"
+                      />
                     )}
                   </label>
 
@@ -1025,6 +775,7 @@ function Checkout() {
               </section>
 
               {/* COUPON SECTION */}
+
               <section className="rounded-2xl border border-[#dfe5d6] bg-white p-6 shadow-sm sm:p-7">
                 <div className="flex items-center gap-3">
                   <div className="rounded-xl bg-[#f4efe4] p-3 text-[#1f5c46]">
@@ -1032,7 +783,9 @@ function Checkout() {
                   </div>
 
                   <div>
-                    <h2 className="font-bold text-[#10261f]">Have a coupon?</h2>
+                    <h2 className="font-bold text-[#10261f]">
+                      Have a coupon?
+                    </h2>
 
                     <p className="mt-1 text-xs text-gray-500">
                       Apply an available promotional code.
@@ -1094,7 +847,8 @@ function Checkout() {
                           (coupon) =>
                             coupon.is_active &&
                             coupon.expiry_date &&
-                            new Date(coupon.expiry_date).getTime() > Date.now(),
+                            new Date(coupon.expiry_date).getTime() >
+                            Date.now(),
                         )
                         .map((coupon) => (
                           <Button
@@ -1119,6 +873,7 @@ function Checkout() {
               </section>
 
               {/* ORDER ITEMS */}
+
               <section className="rounded-2xl border border-[#dfe5d6] bg-white p-6 shadow-sm sm:p-7">
                 <div className="mb-5 flex items-center justify-between">
                   <div>
@@ -1145,7 +900,7 @@ function Checkout() {
                       <div className="flex h-20 w-20 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#f4efe4]">
                         {item.image ? (
                           <img
-                            src={getImageUrl(item.image)}
+                            src={getCheckoutImageUrl(item.image)}
                             alt={item.productDetails?.name || "Product"}
                             className="h-full w-full object-contain p-2"
                           />
@@ -1187,6 +942,7 @@ function Checkout() {
             </div>
 
             {/* ORDER SUMMARY */}
+
             <aside className="lg:sticky lg:top-28">
               <div className="overflow-hidden rounded-2xl border border-[#dfe5d6] bg-white shadow-sm">
                 <div className="bg-[#10261f] px-6 py-6">
@@ -1221,7 +977,9 @@ function Checkout() {
                   <div className="mt-4 flex justify-between text-sm text-gray-500">
                     <span>Shipping</span>
 
-                    <span className="text-[#1f5c46]">To be confirmed</span>
+                    <span className="text-[#1f5c46]">
+                      To be confirmed
+                    </span>
                   </div>
 
                   <div className="my-6 border-t border-dashed border-gray-200" />
@@ -1257,13 +1015,18 @@ function Checkout() {
                     type="button"
                     onClick={handlePlaceOrder}
                     disabled={
-                      placingOrder || !selectedAddress || !cartItems.length
+                      placingOrder ||
+                      !selectedAddress ||
+                      !cartItems.length
                     }
                     className="mt-7 flex w-full items-center justify-center gap-3 rounded-xl bg-[#10261f] py-4 text-sm font-semibold text-white transition hover:bg-[#1f5c46] disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {placingOrder ? (
                       <>
-                        <LoaderCircle size={17} className="animate-spin" />
+                        <LoaderCircle
+                          size={17}
+                          className="animate-spin"
+                        />
                         Placing order...
                       </>
                     ) : (
@@ -1281,7 +1044,10 @@ function Checkout() {
                     </div>
 
                     <div className="flex items-center gap-3 text-xs text-gray-500">
-                      <ShieldCheck size={18} className="text-[#1f5c46]" />
+                      <ShieldCheck
+                        size={18}
+                        className="text-[#1f5c46]"
+                      />
                       Secure checkout experience
                     </div>
                   </div>

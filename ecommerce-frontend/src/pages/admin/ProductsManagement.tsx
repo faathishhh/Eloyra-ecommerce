@@ -1,18 +1,13 @@
-import { useMemo, useState } from "react";
+
+import { useEffect, useMemo, useState } from "react";
 import type { ChangeEvent } from "react";
-import { NavLink } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
+
 import {
-  LayoutDashboard,
-  ShoppingBag,
   Package,
-  Users,
-  Truck,
   Search,
   Plus,
   Bell,
-  Menu,
   X,
   Eye,
   RefreshCw,
@@ -31,38 +26,22 @@ import {
   Layers,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
+
 import toast from "react-hot-toast";
-import API from "../../api/axios";
+
+import {
+  useAdminProducts,
+  useAdminProductDetails,
+} from "../../service/admin/products/useProducts";
+
+import type {
+  Product,
+  ProductVariant,
+  StockStatus,
+  ApiErrorData,
+} from "../../service/admin/products/types";
 
 const BACKEND_URL = "https://0fxbpgxl-8000.inc1.devtunnels.ms";
-
-interface NavigationItem {
-  name: string;
-  path: string;
-  icon: LucideIcon;
-}
-
-interface Product {
-  id: number | string;
-  name?: string | null;
-  category?: string | null;
-  category_id?: number | string | null;
-  description?: string | null;
-  price?: number | string | null;
-  image?: string | null;
-  stock_quantity?: number | string | null;
-  variant_count?: number | string | null;
-  [key: string]: unknown;
-}
-
-interface ApiList<T> {
-  results?: T[];
-}
-
-interface ApiErrorData {
-  detail?: string;
-  message?: string;
-}
 
 interface StatCardProps {
   title: string;
@@ -94,16 +73,6 @@ interface DetailItemProps {
   value: number | string;
 }
 
-type StockStatus = "In Stock" | "Low Stock" | "Out of Stock";
-
-const navigation: NavigationItem[] = [
-  { name: "Dashboard", path: "/admin", icon: LayoutDashboard },
-  { name: "Orders", path: "/admin/orders", icon: ShoppingBag },
-  { name: "Products", path: "/admin/products", icon: Package },
-  { name: "Customers", path: "/admin/customers", icon: Users },
-  { name: "Shipments", path: "/admin/shipments", icon: Truck },
-];
-
 const formatCurrency = (
   amount: number | string | null | undefined,
 ): string => {
@@ -129,7 +98,9 @@ const getImageUrl = (
     );
   }
 
-  if (image.startsWith("/")) return `${BACKEND_URL}${image}`;
+  if (image.startsWith("/")) {
+    return `${BACKEND_URL}${image}`;
+  }
 
   return image;
 };
@@ -145,72 +116,94 @@ const getStockStatus = (
   return "In Stock";
 };
 
+const getVariantCount = (
+  variants: number | ProductVariant[] | undefined,
+): number => {
+  if (typeof variants === "number") return variants;
+
+  return Array.isArray(variants) ? variants.length : 0;
+};
+
+const getApiErrorMessage = (error: unknown): string => {
+  const apiError = error as AxiosError<ApiErrorData>;
+
+  return (
+    apiError.response?.data?.detail ||
+    apiError.response?.data?.message ||
+    apiError.message ||
+    "Unable to load products. Please try again."
+  );
+};
+
 export default function ProductsManagement() {
   const [searchTerm, setSearchTerm] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [stockFilter, setStockFilter] = useState("All");
-  const [sidebarOpen, setSidebarOpen] = useState(false);
+
   const [selectedProduct, setSelectedProduct] =
     useState<Product | null>(null);
-  const [detailLoading, setDetailLoading] = useState(false);
 
+  // Products list query
   const {
-    data: products = [],
+    data,
     isPending: loading,
     isFetching: refreshing,
     isError,
     error: queryError,
     refetch: fetchProducts,
-  } = useQuery<Product[], AxiosError<ApiErrorData>>({
-    queryKey: ["admin-products"],
-    queryFn: async () => {
-      const response = await API.get<Product[] | ApiList<Product>>(
-        "dashboard/products/",
+  } = useAdminProducts();
+
+  // Product details query
+  const {
+    data: productDetails,
+    isPending: detailLoading,
+    isError: detailIsError,
+    error: detailError,
+  } = useAdminProductDetails(selectedProduct?.id ?? null);
+
+  // Display product details merged with the selected list item
+  const displayedProduct: Product | null = selectedProduct
+    ? {
+      ...selectedProduct,
+      ...(productDetails ?? {}),
+    }
+    : null;
+
+  // Handle product detail loading errors
+  useEffect(() => {
+    if (detailIsError && selectedProduct) {
+      const apiError = detailError as AxiosError<ApiErrorData>;
+
+      console.error(
+        "Product detail error:",
+        apiError.response?.status,
+        apiError.response?.data,
       );
 
-      const data = response.data;
+      toast.error("Unable to load complete product details.");
+    }
+  }, [detailIsError, detailError, selectedProduct]);
 
-      return Array.isArray(data)
-        ? data
-        : Array.isArray(data?.results)
-          ? data.results
-          : [];
-    },
-  });
+  const products = data?.products ?? [];
 
-  const error =
-    queryError?.response?.data?.detail ||
-    queryError?.response?.data?.message ||
-    queryError?.message ||
-    "Unable to load products. Please try again.";
+  const error = getApiErrorMessage(queryError);
 
   const categories = useMemo(() => {
     const values = products
       .map((product) => product.category)
-      .filter((category): category is string => Boolean(category));
+      .filter((category) => Boolean(category));
 
     return ["All", ...new Set(values)];
   }, [products]);
 
-  const stats = useMemo(() => {
-    const total = products.length;
-
-    const lowStock = products.filter((product) => {
-      const stock = Number(product.stock_quantity || 0);
-      return stock > 0 && stock <= 5;
-    }).length;
-
-    const outOfStock = products.filter(
-      (product) => Number(product.stock_quantity || 0) <= 0,
-    ).length;
-
-    const totalStock = products.reduce(
-      (sum, product) => sum + Number(product.stock_quantity || 0),
-      0,
-    );
-
-    return { total, lowStock, outOfStock, totalStock };
-  }, [products]);
+  const stats = {
+    total: data?.total_products ?? 0,
+    totalStock: data?.total_stock ?? 0,
+    lowStock: data?.low_stock_products ?? 0,
+    outOfStock: data?.out_of_stock_products ?? 0,
+    inStock: data?.inventory_overview?.in_stock_products ?? 0,
+    categoryCount: data?.catalogue_summary?.category_count ?? 0,
+  };
 
   const filteredProducts = useMemo(() => {
     return products.filter((product) => {
@@ -225,56 +218,26 @@ export default function ProductsManagement() {
         categoryFilter === "All" ||
         product.category === categoryFilter;
 
-      const stock = Number(product.stock_quantity || 0);
+      const stock = Number(product.stock || 0);
 
       const matchesStock =
         stockFilter === "All" ||
         (stockFilter === "In Stock" && stock > 5) ||
-        (stockFilter === "Low Stock" && stock > 0 && stock <= 5) ||
+        (stockFilter === "Low Stock" &&
+          stock > 0 &&
+          stock <= 5) ||
         (stockFilter === "Out of Stock" && stock <= 0);
 
       return matchesSearch && matchesCategory && matchesStock;
     });
   }, [products, searchTerm, categoryFilter, stockFilter]);
 
-  const handleViewProduct = async (product: Product) => {
-    setSelectedProduct({
-      ...product,
-      description: product.description || "",
-      price: product.price ?? null,
-      category_id: product.category_id ?? null,
-    });
-
-    setDetailLoading(true);
-
-    try {
-      const response = await API.get<Product>(
-        `dashboard/products/${product.id}/`,
-      );
-
-      setSelectedProduct((current) =>
-        current && Number(current.id) === Number(product.id)
-          ? { ...current, ...response.data }
-          : current,
-      );
-    } catch (err) {
-      const error = err as AxiosError<ApiErrorData>;
-
-      console.error(
-        "Product detail error:",
-        error.response?.status,
-        error.response?.data,
-      );
-
-      toast.error("Unable to load complete product details.");
-    } finally {
-      setDetailLoading(false);
-    }
+  const handleViewProduct = (product: Product) => {
+    setSelectedProduct(product);
   };
 
   const closeDetails = () => {
     setSelectedProduct(null);
-    setDetailLoading(false);
   };
 
   const handleUnavailableAction = (action: string) => {
@@ -284,100 +247,27 @@ export default function ProductsManagement() {
     );
   };
 
+  const selectedImage =
+    displayedProduct?.images?.[0]?.image_url ||
+    displayedProduct?.image ||
+    null;
+
   return (
     <div className="min-h-screen bg-[#F4F7FA] text-slate-800">
-      {sidebarOpen && (
-        <button
-          aria-label="Close sidebar"
-          onClick={() => setSidebarOpen(false)}
-          className="fixed inset-0 z-40 bg-black/40 lg:hidden"
-        />
-      )}
-
-      <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-64 flex-col bg-[#142435] text-white transition-transform duration-300 lg:translate-x-0 ${sidebarOpen ? "translate-x-0" : "-translate-x-full"
-          }`}
-      >
-        <div className="flex h-20 items-center justify-between border-b border-white/10 px-6">
-          <div>
-            <h1 className="text-2xl font-bold tracking-[0.18em]">
-              ELYORA
-            </h1>
-            <p className="mt-1 text-[10px] uppercase tracking-[0.25em] text-slate-400">
-              Admin Dashboard
-            </p>
-          </div>
-
-          <button
-            onClick={() => setSidebarOpen(false)}
-            className="rounded-lg p-2 text-slate-300 hover:bg-white/10 lg:hidden"
-          >
-            <X size={20} />
-          </button>
-        </div>
-
-        <div className="px-5 py-6">
-          <p className="mb-4 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-500">
-            Main Menu
-          </p>
-
-          <nav className="space-y-2">
-            {navigation.map((item) => {
-              const Icon = item.icon;
-
-              return (
-                <NavLink
-                  key={item.name}
-                  to={item.path}
-                  end={item.path === "/admin"}
-                  onClick={() => setSidebarOpen(false)}
-                  className={({ isActive }) =>
-                    `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${isActive
-                      ? "bg-[#1f5c46] text-white shadow-lg"
-                      : "text-slate-300 hover:bg-white/10 hover:text-white"
-                    }`
-                  }
-                >
-                  <Icon size={19} />
-                  {item.name}
-                </NavLink>
-              );
-            })}
-          </nav>
-        </div>
-
-        <div className="mt-auto border-t border-white/10 p-5">
-          <div className="rounded-xl bg-white/5 p-4">
-            <p className="text-sm font-semibold">ELYORA Store</p>
-            <p className="mt-1 text-xs text-slate-400">
-              Product Management
-            </p>
-          </div>
-        </div>
-      </aside>
-
-      <main className="min-h-screen lg:ml-64">
+      <main className="min-h-screen">
         <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md sm:px-7 lg:px-9">
-          <div className="flex items-center gap-3">
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 lg:hidden"
-            >
-              <Menu size={22} />
-            </button>
-
-            <div>
-              <h2 className="text-lg font-bold text-[#142435] sm:text-xl">
-                Products Management
-              </h2>
-              <p className="hidden text-xs text-slate-500 sm:block">
-                Manage and monitor your product catalogue
-              </p>
-            </div>
+          <div>
+            <h2 className="text-lg font-bold text-[#142435] sm:text-xl">
+              Products Management
+            </h2>
+            <p className="hidden text-xs text-slate-500 sm:block">
+              Manage and monitor your product catalogue
+            </p>
           </div>
 
           <div className="flex items-center gap-2 sm:gap-4">
             <button
+              type="button"
               onClick={() => fetchProducts()}
               disabled={refreshing}
               title="Refresh products"
@@ -415,7 +305,10 @@ export default function ProductsManagement() {
             </div>
 
             <button
-              onClick={() => handleUnavailableAction("Adding products")}
+              type="button"
+              onClick={() =>
+                handleUnavailableAction("Adding products")
+              }
               className="flex items-center justify-center gap-2 rounded-xl bg-[#142435] px-5 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46]"
             >
               <Plus size={18} />
@@ -429,11 +322,17 @@ export default function ProductsManagement() {
                 className="mx-auto text-rose-500"
                 size={32}
               />
+
               <p className="mt-3 font-semibold text-slate-700">
                 Unable to load products
               </p>
-              <p className="mt-1 text-sm text-slate-500">{error}</p>
+
+              <p className="mt-1 text-sm text-slate-500">
+                {error}
+              </p>
+
               <button
+                type="button"
                 onClick={() => fetchProducts()}
                 className="mt-5 rounded-xl bg-[#142435] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#1f5c46]"
               >
@@ -500,10 +399,7 @@ export default function ProductsManagement() {
                   <div className="mt-7 grid grid-cols-1 gap-5 sm:grid-cols-3">
                     <InventoryItem
                       label="In Stock"
-                      value={Math.max(
-                        0,
-                        stats.total - stats.lowStock - stats.outOfStock,
-                      )}
+                      value={stats.inStock}
                       color="bg-emerald-500"
                     />
 
@@ -542,10 +438,12 @@ export default function ProductsManagement() {
                       label="Total products"
                       value={stats.total}
                     />
+
                     <SummaryRow
                       label="Categories"
-                      value={categories.length - 1}
+                      value={stats.categoryCount}
                     />
+
                     <SummaryRow
                       label="Total stock units"
                       value={stats.totalStock}
@@ -560,6 +458,7 @@ export default function ProductsManagement() {
                     <h3 className="font-bold text-[#142435]">
                       All Products
                     </h3>
+
                     <p className="mt-1 text-xs text-slate-500">
                       {filteredProducts.length} products found
                     </p>
@@ -571,11 +470,12 @@ export default function ProductsManagement() {
                         size={17}
                         className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
                       />
+
                       <input
                         value={searchTerm}
-                        onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                          setSearchTerm(e.target.value)
-                        }
+                        onChange={(
+                          e: ChangeEvent<HTMLInputElement>,
+                        ) => setSearchTerm(e.target.value)}
                         placeholder="Search products..."
                         className="w-full rounded-xl border border-slate-200 py-2.5 pl-10 pr-4 text-sm outline-none transition focus:border-[#1f5c46] sm:w-56"
                       />
@@ -586,6 +486,7 @@ export default function ProductsManagement() {
                         size={16}
                         className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
                       />
+
                       <select
                         value={categoryFilter}
                         onChange={(e) =>
@@ -613,6 +514,7 @@ export default function ProductsManagement() {
                         size={16}
                         className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400"
                       />
+
                       <select
                         value={stockFilter}
                         onChange={(e) =>
@@ -623,7 +525,9 @@ export default function ProductsManagement() {
                         <option value="All">All Stock</option>
                         <option value="In Stock">In Stock</option>
                         <option value="Low Stock">Low Stock</option>
-                        <option value="Out of Stock">Out of Stock</option>
+                        <option value="Out of Stock">
+                          Out of Stock
+                        </option>
                       </select>
 
                       <ChevronDown
@@ -640,20 +544,28 @@ export default function ProductsManagement() {
                       size={30}
                       className="animate-spin text-[#1f5c46]"
                     />
+
                     <p className="text-sm text-slate-500">
                       Loading products...
                     </p>
                   </div>
                 ) : filteredProducts.length === 0 ? (
                   <div className="flex min-h-72 flex-col items-center justify-center px-5 text-center">
-                    <Package size={40} className="text-slate-300" />
+                    <Package
+                      size={40}
+                      className="text-slate-300"
+                    />
+
                     <p className="mt-3 font-semibold text-slate-700">
                       No products found
                     </p>
+
                     <p className="mt-1 text-sm text-slate-500">
                       Try changing your search or filters.
                     </p>
+
                     <button
+                      type="button"
                       onClick={() => {
                         setSearchTerm("");
                         setCategoryFilter("All");
@@ -672,18 +584,23 @@ export default function ProductsManagement() {
                           <th className="px-6 py-4 font-semibold">
                             Product
                           </th>
+
                           <th className="px-6 py-4 font-semibold">
                             Category
                           </th>
+
                           <th className="px-6 py-4 font-semibold">
                             Variants
                           </th>
+
                           <th className="px-6 py-4 font-semibold">
                             Stock
                           </th>
+
                           <th className="px-6 py-4 font-semibold">
                             Status
                           </th>
+
                           <th className="px-6 py-4 text-right font-semibold">
                             Actions
                           </th>
@@ -692,9 +609,7 @@ export default function ProductsManagement() {
 
                       <tbody className="divide-y divide-slate-100">
                         {filteredProducts.map((product) => {
-                          const stock = Number(
-                            product.stock_quantity || 0,
-                          );
+                          const stock = Number(product.stock || 0);
                           const status = getStockStatus(stock);
                           const imageUrl = getImageUrl(product.image);
 
@@ -728,6 +643,7 @@ export default function ProductsManagement() {
                                     <p className="text-sm font-semibold text-[#142435]">
                                       {product.name || "Unnamed Product"}
                                     </p>
+
                                     <p className="mt-1 text-xs text-slate-400">
                                       ID: #{product.id}
                                     </p>
@@ -742,13 +658,14 @@ export default function ProductsManagement() {
                               </td>
 
                               <td className="px-6 py-4 text-sm text-slate-600">
-                                {product.variant_count ?? "—"}
+                                {getVariantCount(product.variants)}
                               </td>
 
                               <td className="px-6 py-4">
                                 <p className="text-sm font-semibold text-[#142435]">
                                   {stock}
                                 </p>
+
                                 <p className="mt-1 text-xs text-slate-400">
                                   units
                                 </p>
@@ -761,6 +678,7 @@ export default function ProductsManagement() {
                               <td className="px-6 py-4">
                                 <div className="flex justify-end gap-2">
                                   <button
+                                    type="button"
                                     onClick={() =>
                                       handleViewProduct(product)
                                     }
@@ -771,6 +689,7 @@ export default function ProductsManagement() {
                                   </button>
 
                                   <button
+                                    type="button"
                                     onClick={() =>
                                       handleUnavailableAction(
                                         "Editing products",
@@ -799,14 +718,18 @@ export default function ProductsManagement() {
                     </p>
 
                     <button
+                      type="button"
                       onClick={() => fetchProducts()}
                       disabled={refreshing}
                       className="flex items-center gap-2 font-semibold text-[#1f5c46] hover:underline disabled:opacity-50"
                     >
                       <RefreshCw
                         size={14}
-                        className={refreshing ? "animate-spin" : ""}
+                        className={
+                          refreshing ? "animate-spin" : ""
+                        }
                       />
+
                       Refresh Catalogue
                     </button>
                   </div>
@@ -823,10 +746,11 @@ export default function ProductsManagement() {
                   <p className="text-sm font-semibold text-amber-900">
                     Product editing is currently unavailable
                   </p>
+
                   <p className="mt-1 text-xs leading-5 text-amber-800">
-                    Your current backend supports viewing products only.
-                    Adding, editing and deleting products will require
-                    additional API endpoints.
+                    Your current backend supports viewing products
+                    only. Adding, editing and deleting products will
+                    require additional API endpoints.
                   </p>
                 </div>
               </div>
@@ -835,7 +759,7 @@ export default function ProductsManagement() {
         </div>
       </main>
 
-      {selectedProduct && (
+      {selectedProduct && displayedProduct && (
         <div
           className="fixed inset-0 z-[60] flex items-center justify-center overflow-y-auto bg-[#142435]/60 p-4 backdrop-blur-sm"
           onClick={closeDetails}
@@ -849,12 +773,14 @@ export default function ProductsManagement() {
                 <h3 className="text-lg font-bold text-[#142435]">
                   Product Details
                 </h3>
+
                 <p className="mt-1 text-xs text-slate-500">
-                  Product ID: #{selectedProduct.id}
+                  Product ID: #{displayedProduct.id}
                 </p>
               </div>
 
               <button
+                type="button"
                 onClick={closeDetails}
                 className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
               >
@@ -870,13 +796,13 @@ export default function ProductsManagement() {
                 />
               </div>
             ) : (
-              <div className="p-6">
+              <div className="max-h-[75vh] overflow-y-auto p-6">
                 <div className="flex flex-col gap-6 sm:flex-row">
                   <div className="flex h-48 w-full shrink-0 items-center justify-center overflow-hidden rounded-2xl border border-slate-100 bg-slate-50 sm:w-48">
-                    {getImageUrl(selectedProduct.image) ? (
+                    {getImageUrl(selectedImage) ? (
                       <img
-                        src={getImageUrl(selectedProduct.image) ?? ""}
-                        alt={selectedProduct.name || "Product"}
+                        src={getImageUrl(selectedImage) ?? ""}
+                        alt={displayedProduct.name || "Product"}
                         className="h-full w-full object-cover"
                       />
                     ) : (
@@ -889,25 +815,26 @@ export default function ProductsManagement() {
 
                   <div className="flex-1">
                     <p className="text-xs font-semibold uppercase tracking-wider text-[#1f5c46]">
-                      Product #{selectedProduct.id}
+                      Product #{displayedProduct.id}
                     </p>
 
                     <h4 className="mt-2 text-2xl font-bold text-[#142435]">
-                      {selectedProduct.name}
+                      {displayedProduct.name}
                     </h4>
 
                     <p className="mt-2 text-sm text-slate-500">
-                      {selectedProduct.category || "Uncategorized"}
+                      {displayedProduct.category || "Uncategorized"}
                     </p>
 
                     <div className="mt-5">
                       <p className="text-xs text-slate-400">
                         Product Price
                       </p>
+
                       <p className="mt-1 text-xl font-bold text-[#1f5c46]">
-                        {selectedProduct.price !== null &&
-                          selectedProduct.price !== undefined
-                          ? formatCurrency(selectedProduct.price)
+                        {displayedProduct.price !== null &&
+                          displayedProduct.price !== undefined
+                          ? formatCurrency(displayedProduct.price)
                           : "Not available"}
                       </p>
                     </div>
@@ -918,28 +845,38 @@ export default function ProductsManagement() {
                   <DetailItem
                     icon={Tag}
                     label="Category"
-                    value={selectedProduct.category || "—"}
+                    value={displayedProduct.category || "—"}
                   />
 
                   <DetailItem
                     icon={Layers}
-                    label="Category ID"
-                    value={selectedProduct.category_id ?? "—"}
+                    label="Product Slug"
+                    value={displayedProduct.slug || "—"}
                   />
 
                   <DetailItem
                     icon={Boxes}
                     label="Total Variants"
-                    value={
-                      selectedProduct.variant_count ?? "Not available"
-                    }
+                    value={getVariantCount(displayedProduct.variants)}
                   />
 
                   <DetailItem
                     icon={Package}
                     label="Available Stock"
+                    value={displayedProduct.stock ?? 0}
+                  />
+
+                  <DetailItem
+                    icon={CheckCircle2}
+                    label="Product Status"
+                    value={displayedProduct.status || "—"}
+                  />
+
+                  <DetailItem
+                    icon={PackageCheck}
+                    label="Active"
                     value={
-                      selectedProduct.stock_quantity ?? "Not available"
+                      displayedProduct.is_active ? "Yes" : "No"
                     }
                   />
                 </div>
@@ -948,14 +885,66 @@ export default function ProductsManagement() {
                   <p className="text-xs font-semibold uppercase tracking-wider text-slate-500">
                     Description
                   </p>
+
                   <p className="mt-2 text-sm leading-6 text-slate-700">
-                    {selectedProduct.description ||
+                    {displayedProduct.description ||
                       "No description available."}
                   </p>
                 </div>
 
+                {Array.isArray(displayedProduct.variants) &&
+                  displayedProduct.variants.length > 0 && (
+                    <div className="mt-6">
+                      <h4 className="font-bold text-[#142435]">
+                        Product Variants
+                      </h4>
+
+                      <div className="mt-3 overflow-x-auto rounded-xl border border-slate-100">
+                        <table className="w-full min-w-[450px] text-left">
+                          <thead className="bg-slate-50">
+                            <tr className="text-xs text-slate-500">
+                              <th className="px-4 py-3">Variant</th>
+                              <th className="px-4 py-3">SKU</th>
+                              <th className="px-4 py-3">Price</th>
+                              <th className="px-4 py-3">Stock</th>
+                            </tr>
+                          </thead>
+
+                          <tbody className="divide-y divide-slate-100">
+                            {displayedProduct.variants.map(
+                              (variant) => (
+                                <tr key={variant.id}>
+                                  <td className="px-4 py-3 text-sm font-medium text-slate-700">
+                                    {variant.name ||
+                                      `Variant ${variant.id}`}
+                                  </td>
+
+                                  <td className="px-4 py-3 text-sm text-slate-500">
+                                    {variant.sku || "—"}
+                                  </td>
+
+                                  <td className="px-4 py-3 text-sm text-slate-700">
+                                    {variant.price !== null &&
+                                      variant.price !== undefined
+                                      ? formatCurrency(variant.price)
+                                      : "—"}
+                                  </td>
+
+                                  <td className="px-4 py-3 text-sm font-semibold text-slate-700">
+                                    {variant.stock}
+                                  </td>
+                                </tr>
+                              ),
+                            )}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
+
                 <div className="mt-6 flex justify-end">
                   <button
+                    type="button"
                     onClick={closeDetails}
                     className="rounded-xl bg-[#142435] px-6 py-2.5 text-sm font-semibold text-white transition hover:bg-[#1f5c46]"
                   >
@@ -983,11 +972,17 @@ function StatCard({
     <div className="rounded-2xl border border-slate-200 bg-white p-5 transition hover:-translate-y-1 hover:shadow-lg">
       <div className="flex items-start justify-between">
         <div>
-          <p className="text-sm font-medium text-slate-500">{title}</p>
+          <p className="text-sm font-medium text-slate-500">
+            {title}
+          </p>
+
           <h3 className="mt-3 text-3xl font-bold text-[#142435]">
             {value}
           </h3>
-          <p className="mt-2 text-xs text-slate-400">{description}</p>
+
+          <p className="mt-2 text-xs text-slate-400">
+            {description}
+          </p>
         </div>
 
         <div className={`rounded-xl p-3 ${iconBg} ${iconColor}`}>
@@ -1007,7 +1002,10 @@ function InventoryItem({
     <div>
       <div className="flex items-center justify-between">
         <p className="text-sm text-slate-500">{label}</p>
-        <p className="text-lg font-bold text-[#142435]">{value}</p>
+
+        <p className="text-lg font-bold text-[#142435]">
+          {value}
+        </p>
       </div>
 
       <div className="mt-3 h-2 overflow-hidden rounded-full bg-slate-100">
@@ -1020,11 +1018,17 @@ function InventoryItem({
   );
 }
 
-function SummaryRow({ label, value }: SummaryRowProps) {
+function SummaryRow({
+  label,
+  value,
+}: SummaryRowProps) {
   return (
     <div className="flex items-center justify-between border-b border-slate-100 pb-3 last:border-0 last:pb-0">
       <p className="text-sm text-slate-500">{label}</p>
-      <p className="text-sm font-bold text-[#142435]">{value}</p>
+
+      <p className="text-sm font-bold text-[#142435]">
+        {value}
+      </p>
     </div>
   );
 }
@@ -1053,14 +1057,21 @@ function StockBadge({ status }: StockBadgeProps) {
   );
 }
 
-function DetailItem({ icon: Icon, label, value }: DetailItemProps) {
+function DetailItem({
+  icon: Icon,
+  label,
+  value,
+}: DetailItemProps) {
   return (
     <div className="rounded-xl border border-slate-100 p-4">
       <div className="flex items-center gap-2 text-slate-400">
         <Icon size={15} />
         <p className="text-xs">{label}</p>
       </div>
-      <p className="mt-2 text-sm font-bold text-[#142435]">{value}</p>
+
+      <p className="mt-2 break-words text-sm font-bold text-[#142435]">
+        {value}
+      </p>
     </div>
   );
 }

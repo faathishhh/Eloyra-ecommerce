@@ -1,9 +1,7 @@
 
 import { useEffect } from "react";
 import { useParams, Link } from "react-router-dom";
-import { useQuery, useMutation } from "@tanstack/react-query";
 import toast from "react-hot-toast";
-import type { AxiosResponse } from "axios";
 import {
   ArrowLeft,
   Package,
@@ -19,138 +17,14 @@ import {
 } from "lucide-react";
 
 import Navbar from "../../components/Navbar";
-import API from "../../api/axios";
+import {
+  useOrderDetails,
+  useDownloadOrderInvoice,
+} from "../../service/orders/useOrders";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-
-interface OrderItem {
-  id: number | string;
-  product_name?: string | null;
-  size?: string | null;
-  colour?: string | null;
-  quantity?: number | string | null;
-  price?: number | string | null;
-  line_total?: number | string | null;
-}
-
-interface Address {
-  full_name?: string | null;
-  phone?: string | null;
-  address_line?: string | null;
-  city?: string | null;
-  state?: string | null;
-  pincode?: string | null;
-  country?: string | null;
-}
-
-interface Order {
-  id: number | string;
-  order_date?: string | null;
-  status?: string | null;
-  total_amount?: number | string | null;
-  order_items?: OrderItem[];
-  address_details?: Address | null;
-}
-
-interface Shipment {
-  id: number | string;
-  order: number | string;
-  shipment_status?: string | null;
-  courier_name?: string | null;
-  tracking_number?: string | null;
-  shipped_at?: string | null;
-  delivered_at?: string | null;
-}
-
-interface TrackingUpdate {
-  id: number | string;
-  shipment: number | string;
-  status?: string | null;
-  updated_at?: string | null;
-  location?: string | null;
-  description?: string | null;
-}
-
-interface OrderDetailsData {
-  order: Order;
-  shipment: Shipment | null;
-  trackingUpdates: TrackingUpdate[];
-}
-
-type ApiList<T> = T[] | { results?: T[] };
-
-const getList = <T,>(response: AxiosResponse<ApiList<T>>): T[] =>
-  Array.isArray(response.data) ? response.data : response.data.results || [];
-
-const fetchOrderDetails = async (
-  id: string,
-): Promise<OrderDetailsData> => {
-  const response = await API.get<Order>(`orders/${id}/`);
-  const order = response.data;
-
-  let shipment: Shipment | null = null;
-  let trackingUpdates: TrackingUpdate[] = [];
-
-  try {
-    const [shipmentResponse, trackingResponse] = await Promise.all([
-      API.get<ApiList<Shipment>>("shipments/"),
-      API.get<ApiList<TrackingUpdate>>("shipment-tracking/"),
-    ]);
-
-    const shipments = getList(shipmentResponse);
-    const trackingList = getList(trackingResponse);
-
-    const currentShipment = shipments.find(
-      (item) => Number(item.order) === Number(id),
-    );
-
-    if (currentShipment) {
-      shipment = currentShipment;
-
-      trackingUpdates = trackingList
-        .filter(
-          (item) => Number(item.shipment) === Number(currentShipment.id),
-        )
-        .sort(
-          (a, b) =>
-            new Date(a.updated_at || 0).getTime() -
-            new Date(b.updated_at || 0).getTime(),
-        );
-    }
-  } catch (trackingError) {
-    console.error("Shipment tracking error:", trackingError);
-  }
-
-  return { order, shipment, trackingUpdates };
-};
-
-const downloadInvoiceFile = async (id: string): Promise<void> => {
-  const response = await API.get<Blob>(`orders/${id}/invoice/`, {
-    responseType: "blob",
-  });
-
-  const contentType = String(
-    response.headers["content-type"] || "application/pdf"
-  );
-
-  const file = new Blob([response.data], {
-    type: contentType,
-  });
-
-  const url = window.URL.createObjectURL(file);
-  const link = document.createElement("a");
-
-  link.href = url;
-  link.download = `ELYORA-Invoice-${id}.pdf`;
-
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-
-  window.URL.revokeObjectURL(url);
-};
 
 function OrderDetails() {
   const { id } = useParams<{ id: string }>();
@@ -162,27 +36,13 @@ function OrderDetails() {
     error,
     refetch,
     isFetching,
-  } = useQuery({
-    queryKey: ["order-details", id],
-    queryFn: () => fetchOrderDetails(id ?? ""),
-    enabled: Boolean(id),
-    staleTime: 1000 * 60 * 2,
-  });
+  } = useOrderDetails(id ?? "");
 
   const order = data?.order || null;
   const shipment = data?.shipment || null;
   const trackingUpdates = data?.trackingUpdates || [];
 
-  const invoiceMutation = useMutation({
-    mutationFn: () => downloadInvoiceFile(id ?? ""),
-    onSuccess: () => {
-      toast.success("Invoice downloaded");
-    },
-    onError: (error: Error) => {
-      console.error("Invoice download error:", error);
-      toast.error("Unable to download invoice");
-    },
-  });
+  const invoiceMutation = useDownloadOrderInvoice();
 
   useEffect(() => {
     if (isError) {
@@ -193,24 +53,38 @@ function OrderDetails() {
 
   const downloading = invoiceMutation.isPending;
 
+  const handleDownloadInvoice = () => {
+    if (!id) return;
+
+    invoiceMutation.mutate(id, {
+      onSuccess: () => {
+        toast.success("Invoice downloaded");
+      },
+      onError: (error: Error) => {
+        console.error("Invoice download error:", error);
+        toast.error("Unable to download invoice");
+      },
+    });
+  };
+
   const formatDate = (date?: string | null): string =>
     date
       ? new Date(date).toLocaleDateString("en-IN", {
-        day: "numeric",
-        month: "long",
-        year: "numeric",
-      })
+          day: "numeric",
+          month: "long",
+          year: "numeric",
+        })
       : "Not available";
 
   const formatDateTime = (date?: string | null): string =>
     date
       ? new Date(date).toLocaleString("en-IN", {
-        day: "numeric",
-        month: "short",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-      })
+          day: "numeric",
+          month: "short",
+          year: "numeric",
+          hour: "2-digit",
+          minute: "2-digit",
+        })
       : "Not available";
 
   const statusStyle = (status?: string | null): string => {
@@ -219,9 +93,11 @@ function OrderDetails() {
     if (value === "delivered") {
       return "bg-green-100 text-green-700 border-green-200";
     }
+
     if (value === "cancelled") {
       return "bg-red-100 text-red-700 border-red-200";
     }
+
     if (value === "shipped") {
       return "bg-blue-100 text-blue-700 border-blue-200";
     }
@@ -259,17 +135,22 @@ function OrderDetails() {
         <Navbar />
         <div className="flex min-h-screen flex-col items-center justify-center gap-4 px-5">
           <Package size={45} className="text-gray-400" />
+
           <h2 className="text-xl font-semibold text-[#10261f]">
             Unable to load order details
           </h2>
+
           <Button
             onClick={() => refetch()}
             disabled={isFetching}
             className="rounded-full bg-[#10261f] px-6 text-white hover:bg-[#1f5c46]"
           >
-            {isFetching && <LoaderCircle size={17} className="animate-spin" />}
+            {isFetching && (
+              <LoaderCircle size={17} className="animate-spin" />
+            )}
             {isFetching ? "Loading..." : "Try again"}
           </Button>
+
           <Button asChild variant="link" className="text-[#1f5c46]">
             <Link to="/my-orders">Back to My Orders</Link>
           </Button>
@@ -284,9 +165,11 @@ function OrderDetails() {
         <Navbar />
         <div className="flex min-h-screen flex-col items-center justify-center gap-4">
           <Package size={45} className="text-gray-400" />
+
           <h2 className="text-xl font-semibold text-[#10261f]">
             Order not found
           </h2>
+
           <Button asChild variant="link" className="text-[#1f5c46]">
             <Link to="/my-orders">Back to My Orders</Link>
           </Button>
@@ -317,14 +200,17 @@ function OrderDetails() {
 
           <div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
             <div>
-              <p className="mb-2 text-sm text-gray-500">Order #{order.id}</p>
+              <p className="mb-2 text-sm text-gray-500">
+                Order #{order.id}
+              </p>
+
               <h1 className="text-3xl font-bold text-[#10261f]">
                 Order Details
               </h1>
             </div>
 
             <Button
-              onClick={() => invoiceMutation.mutate()}
+              onClick={handleDownloadInvoice}
               disabled={downloading}
               className="rounded-xl bg-[#10261f] px-5 py-6 text-white hover:bg-[#1f5c46]"
             >
@@ -333,6 +219,7 @@ function OrderDetails() {
               ) : (
                 <Download size={18} />
               )}
+
               {downloading ? "Downloading..." : "Download Invoice"}
             </Button>
           </div>
@@ -341,7 +228,9 @@ function OrderDetails() {
             <Card className="rounded-2xl border-gray-100 bg-white shadow-none">
               <CardContent className="p-5">
                 <CalendarDays className="mb-3 text-[#1f5c46]" />
+
                 <p className="text-sm text-gray-500">Order Date</p>
+
                 <p className="mt-1 font-semibold text-[#10261f]">
                   {formatDate(order.order_date)}
                 </p>
@@ -351,7 +240,9 @@ function OrderDetails() {
             <Card className="rounded-2xl border-gray-100 bg-white shadow-none">
               <CardContent className="p-5">
                 <Package className="mb-3 text-[#1f5c46]" />
+
                 <p className="text-sm text-gray-500">Order Status</p>
+
                 <Badge
                   className={`mt-2 rounded-full border px-3 py-1 capitalize shadow-none ${statusStyle(order.status)}`}
                 >
@@ -363,7 +254,9 @@ function OrderDetails() {
             <Card className="rounded-2xl border-gray-100 bg-white shadow-none">
               <CardContent className="p-5">
                 <FileText className="mb-3 text-[#1f5c46]" />
+
                 <p className="text-sm text-gray-500">Total Amount</p>
+
                 <p className="mt-1 text-xl font-bold text-[#10261f]">
                   ₹{Number(order.total_amount || 0).toFixed(2)}
                 </p>
@@ -375,10 +268,12 @@ function OrderDetails() {
             <CardContent className="p-5 sm:p-7">
               <div className="mb-6 flex items-center gap-3">
                 <Truck className="text-[#1f5c46]" size={24} />
+
                 <div>
                   <h2 className="text-xl font-bold text-[#10261f]">
                     Shipment Tracking
                   </h2>
+
                   <p className="mt-1 text-sm text-gray-500">
                     Follow your order delivery progress
                   </p>
@@ -387,10 +282,15 @@ function OrderDetails() {
 
               {!shipment ? (
                 <div className="rounded-xl bg-[#f4efe4] p-6 text-center">
-                  <Package size={35} className="mx-auto mb-3 text-gray-400" />
+                  <Package
+                    size={35}
+                    className="mx-auto mb-3 text-gray-400"
+                  />
+
                   <h3 className="font-semibold text-gray-700">
                     Shipment not created yet
                   </h3>
+
                   <p className="mt-2 text-sm text-gray-500">
                     Tracking information will appear here once your order has
                     been prepared for shipping.
@@ -403,6 +303,7 @@ function OrderDetails() {
                       <p className="mb-1 text-sm text-gray-500">
                         Courier Partner
                       </p>
+
                       <p className="font-semibold text-[#10261f]">
                         {shipment.courier_name || "Not available"}
                       </p>
@@ -412,6 +313,7 @@ function OrderDetails() {
                       <p className="mb-1 text-sm text-gray-500">
                         Tracking Number
                       </p>
+
                       <p className="break-all font-semibold text-[#10261f]">
                         {shipment.tracking_number || "Not available"}
                       </p>
@@ -423,6 +325,7 @@ function OrderDetails() {
                       <h3 className="font-semibold text-gray-800">
                         Delivery Progress
                       </h3>
+
                       <Badge
                         className={`rounded-full border px-3 py-1 capitalize shadow-none ${statusStyle(shipment.shipment_status)}`}
                       >
@@ -430,11 +333,16 @@ function OrderDetails() {
                       </Badge>
                     </div>
 
-                    {shipment.shipment_status?.toLowerCase() === "cancelled" ? (
+                    {shipment.shipment_status?.toLowerCase() ===
+                    "cancelled" ? (
                       <div className="flex items-center gap-3 rounded-xl bg-red-50 p-4 text-red-700">
                         <Package size={22} />
+
                         <div>
-                          <p className="font-semibold">Shipment Cancelled</p>
+                          <p className="font-semibold">
+                            Shipment Cancelled
+                          </p>
+
                           <p className="mt-1 text-sm">
                             This shipment has been cancelled.
                           </p>
@@ -451,10 +359,11 @@ function OrderDetails() {
                               className="flex flex-col items-center text-center"
                             >
                               <div
-                                className={`flex h-10 w-10 items-center justify-center rounded-full ${completed
+                                className={`flex h-10 w-10 items-center justify-center rounded-full ${
+                                  completed
                                     ? "bg-[#1f5c46] text-white"
                                     : "bg-gray-100 text-gray-400"
-                                  }`}
+                                }`}
                               >
                                 {completed ? (
                                   <CheckCircle2 size={21} />
@@ -462,11 +371,13 @@ function OrderDetails() {
                                   <Circle size={21} />
                                 )}
                               </div>
+
                               <p
-                                className={`mt-2 text-sm capitalize ${completed
+                                className={`mt-2 text-sm capitalize ${
+                                  completed
                                     ? "font-semibold text-[#1f5c46]"
                                     : "text-gray-400"
-                                  }`}
+                                }`}
                               >
                                 {step}
                               </p>
@@ -482,8 +393,12 @@ function OrderDetails() {
                           size={19}
                           className="mt-1 text-[#1f5c46]"
                         />
+
                         <div>
-                          <p className="text-sm text-gray-500">Shipped Date</p>
+                          <p className="text-sm text-gray-500">
+                            Shipped Date
+                          </p>
+
                           <p className="font-medium text-gray-800">
                             {formatDate(shipment.shipped_at)}
                           </p>
@@ -495,10 +410,12 @@ function OrderDetails() {
                           size={19}
                           className="mt-1 text-[#1f5c46]"
                         />
+
                         <div>
                           <p className="text-sm text-gray-500">
                             Delivered Date
                           </p>
+
                           <p className="font-medium text-gray-800">
                             {formatDate(shipment.delivered_at)}
                           </p>
@@ -524,6 +441,7 @@ function OrderDetails() {
                               <div className="flex h-9 w-9 items-center justify-center rounded-full bg-[#f4efe4] text-[#1f5c46]">
                                 <Navigation size={17} />
                               </div>
+
                               <div className="mt-2 w-px flex-1 bg-gray-200" />
                             </div>
 
@@ -532,6 +450,7 @@ function OrderDetails() {
                                 <h4 className="font-semibold capitalize text-[#10261f]">
                                   {update.status}
                                 </h4>
+
                                 <span className="text-xs text-gray-500">
                                   {formatDateTime(update.updated_at)}
                                 </span>
@@ -565,7 +484,9 @@ function OrderDetails() {
               </h2>
 
               {items.length === 0 ? (
-                <p className="text-gray-500">No order items available.</p>
+                <p className="text-gray-500">
+                  No order items available.
+                </p>
               ) : (
                 <div className="divide-y divide-gray-100">
                   {items.map((item) => (
@@ -577,11 +498,13 @@ function OrderDetails() {
                         <h3 className="font-semibold text-gray-800">
                           {item.product_name || "Product"}
                         </h3>
+
                         <p className="mt-1 text-sm text-gray-500">
                           {item.size && `Size: ${item.size}`}
                           {item.size && item.colour && " · "}
                           {item.colour && `Colour: ${item.colour}`}
                         </p>
+
                         <p className="mt-1 text-sm text-gray-500">
                           Quantity: {item.quantity}
                         </p>
@@ -591,8 +514,8 @@ function OrderDetails() {
                         ₹
                         {Number(
                           item.line_total ??
-                          Number(item.price || 0) *
-                          Number(item.quantity || 0),
+                            Number(item.price || 0) *
+                              Number(item.quantity || 0),
                         ).toFixed(2)}
                       </p>
                     </div>
@@ -606,6 +529,7 @@ function OrderDetails() {
             <CardContent className="p-5 sm:p-7">
               <div className="mb-5 flex items-center gap-3">
                 <MapPin className="text-[#1f5c46]" />
+
                 <h2 className="text-xl font-bold text-[#10261f]">
                   Delivery Address
                 </h2>
@@ -615,13 +539,17 @@ function OrderDetails() {
                 <p className="font-semibold text-gray-800">
                   {address.full_name || "Name unavailable"}
                 </p>
+
                 <p>{address.phone || "Phone unavailable"}</p>
+
                 <p>{address.address_line || "Address unavailable"}</p>
+
                 <p>
                   {[address.city, address.state, address.pincode]
                     .filter(Boolean)
                     .join(", ")}
                 </p>
+
                 <p>{address.country || "India"}</p>
               </div>
             </CardContent>

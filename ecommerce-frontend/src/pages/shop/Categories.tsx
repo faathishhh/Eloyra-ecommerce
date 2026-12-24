@@ -1,7 +1,5 @@
 
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import type { AxiosError } from "axios";
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import {
   ArrowUpRight,
@@ -9,24 +7,11 @@ import {
   LoaderCircle,
   Sparkles,
 } from "lucide-react";
-import toast from "react-hot-toast";
 
 import CategoryMedia from "../../components/CategoryMedia";
 import Navbar from "../../components/Navbar";
-import API from "../../api/axios";
 
-interface Category {
-  id: number;
-  name: string;
-}
-
-interface ApiList<T> {
-  results?: T[];
-}
-
-interface ApiError {
-  detail?: string;
-}
+import { useCategories } from "../../service/category/useCategory";
 
 const getCategoryImage = (name = ""): string => {
   const category = name.toLowerCase();
@@ -52,16 +37,6 @@ const getCategoryImage = (name = ""): string => {
   return "https://images.unsplash.com/photo-1441986300917-64674bd600d8?w=1000&q=85";
 };
 
-const fetchCategories = async (): Promise<Category[]> => {
-  const response = await API.get<
-    Category[] | ApiList<Category>
-  >("categories/");
-
-  const data = response.data;
-
-  return Array.isArray(data) ? data : data.results || [];
-};
-
 function Categories() {
   const [activeId, setActiveId] = useState<number | null>(null);
 
@@ -72,28 +47,11 @@ function Categories() {
     error,
     refetch,
     isFetching,
-  } = useQuery({
-    queryKey: ["categories-page"],
-    queryFn: fetchCategories,
-    staleTime: 1000 * 60 * 5,
-  });
+  } = useCategories();
 
   const active =
     categories.find((category) => category.id === activeId) ||
     categories[0];
-
-  useEffect(() => {
-    if (isError) {
-      const apiError = error as AxiosError<ApiError>;
-
-      console.error(
-        "Categories API Error:",
-        apiError.response?.data || apiError.message,
-      );
-
-      toast.error("Unable to load categories");
-    }
-  }, [isError, error]);
 
   return (
     <>
@@ -194,7 +152,9 @@ function Categories() {
                 </h3>
 
                 <p className="mt-2 text-sm text-gray-500">
-                  Please try again.
+                  {error instanceof Error
+                    ? error.message
+                    : "Please try again."}
                 </p>
 
                 <button

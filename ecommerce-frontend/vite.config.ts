@@ -23,7 +23,6 @@ export default defineConfig({
         target: "https://6b58081v-8000.inc1.devtunnels.ms",
         changeOrigin: true,
         secure: true,
-        rewrite: (path) => path.replace(/^\/api/, ""),
       },
     },
   },

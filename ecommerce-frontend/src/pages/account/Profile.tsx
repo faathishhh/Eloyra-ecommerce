@@ -1,10 +1,5 @@
 
 import { useEffect, useState } from "react";
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import type { SubmitHandler } from "react-hook-form";
 import { z } from "zod";
@@ -25,14 +20,23 @@ import {
 } from "lucide-react";
 
 import Navbar from "../../components/Navbar";
-import API from "../../api/axios";
+import {
+  useAddresses,
+  useSaveAddress,
+  useDeleteAddress,
+} from "../../service/address/useAddress";
+
+import type {
+  Address,
+  AddressFormData,
+} from "../../service/address/types";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 
-const emptyForm = {
+const emptyForm: AddressFormData = {
   full_name: "",
   phone: "",
   address_line: "",
@@ -52,26 +56,13 @@ const addressSchema = z.object({
   country: z.string().trim().min(1, "Country is required."),
 });
 
-type AddressFormData = z.infer<typeof addressSchema>;
-
 type AddressFieldName = keyof AddressFormData;
-
-interface Address extends AddressFormData {
-  id: number;
-}
-
-type ApiAddressList = Address[] | { results?: Address[] };
 
 interface AddressField {
   name: AddressFieldName;
   label: string;
   placeholder: string;
 }
-
-type AddressMutationVariables = {
-  id: number | null;
-  addressData: AddressFormData;
-};
 
 const addressFieldNames: AddressFieldName[] = [
   "full_name",
@@ -83,16 +74,7 @@ const addressFieldNames: AddressFieldName[] = [
   "country",
 ];
 
-const fetchAddresses = async (): Promise<Address[]> => {
-  const response = await API.get<ApiAddressList>("addresses/");
-  const data = response.data;
-
-  return Array.isArray(data) ? data : data.results || [];
-};
-
 function Profile() {
-  const queryClient = useQueryClient();
-
   const [editingId, setEditingId] = useState<number | null>(null);
   const [showForm, setShowForm] = useState(false);
 
@@ -112,123 +94,16 @@ function Profile() {
     isPending: loading,
     isError,
     refetch,
-  } = useQuery({
-    queryKey: ["profile-addresses"],
-    queryFn: fetchAddresses,
-    staleTime: 1000 * 60 * 5,
-  });
+  } = useAddresses();
+
+  const saveAddressMutation = useSaveAddress();
+  const deleteAddressMutation = useDeleteAddress();
 
   useEffect(() => {
     if (isError) {
       toast.error("Unable to load your addresses.");
     }
   }, [isError]);
-
-  const saveAddressMutation = useMutation({
-    mutationFn: async ({
-      id,
-      addressData,
-    }: AddressMutationVariables) => {
-      if (id !== null) {
-        return API.patch(`addresses/${id}/`, addressData);
-      }
-
-      return API.post("addresses/", addressData);
-    },
-
-    onSuccess: async (_, variables) => {
-      toast.success(
-        variables.id !== null
-          ? "Address updated successfully!"
-          : "Address added successfully!",
-      );
-
-      setShowForm(false);
-      setEditingId(null);
-      reset(emptyForm);
-
-      await queryClient.invalidateQueries({
-        queryKey: ["profile-addresses"],
-      });
-    },
-
-    onError: (err: AxiosError<Record<string, unknown>>) => {
-      console.error("Address save error:", err);
-
-      const data = err.response?.data;
-
-      let fieldErrorFound = false;
-
-      if (data && typeof data === "object") {
-        addressFieldNames.forEach((field) => {
-          const fieldValue = data[field];
-
-          if (fieldValue) {
-            const message = Array.isArray(fieldValue)
-              ? String(fieldValue[0])
-              : String(fieldValue);
-
-            setError(field, {
-              type: "server",
-              message,
-            });
-
-            fieldErrorFound = true;
-          }
-        });
-      }
-
-      if (fieldErrorFound) {
-        toast.error("Please check your address details.");
-      } else {
-        const firstError =
-          data && typeof data === "object"
-            ? Object.values(data).flat()[0]
-            : null;
-
-        const detail =
-          data?.detail && typeof data.detail === "string"
-            ? data.detail
-            : null;
-
-        toast.error(
-          detail ||
-            (typeof firstError === "string" ? firstError : null) ||
-            "Unable to save address. Please try again.",
-        );
-      }
-    },
-  });
-
-  const deleteAddressMutation = useMutation({
-    mutationFn: async (id: number): Promise<number> => {
-      await API.delete(`addresses/${id}/`);
-      return id;
-    },
-
-    onSuccess: async (deletedId) => {
-      queryClient.setQueryData<Address[]>(
-        ["profile-addresses"],
-        (oldAddresses = []) =>
-          oldAddresses.filter((address) => address.id !== deletedId),
-      );
-
-      toast.success("Address deleted successfully!");
-
-      await queryClient.invalidateQueries({
-        queryKey: ["profile-addresses"],
-      });
-    },
-
-    onError: (error: AxiosError<{ detail?: string }>) => {
-      console.error("Delete address error:", error);
-
-      toast.error(
-        error.response?.data?.detail ||
-          "Failed to delete address. Please try again.",
-      );
-    },
-  });
 
   const saving = saveAddressMutation.isPending;
   const deletingId = deleteAddressMutation.variables;
@@ -262,14 +137,86 @@ function Profile() {
   };
 
   const onSubmit: SubmitHandler<AddressFormData> = (formData) => {
-    saveAddressMutation.mutate({
-      id: editingId,
-      addressData: formData,
-    });
+    saveAddressMutation.mutate(
+      {
+        id: editingId,
+        addressData: formData,
+      },
+      {
+        onSuccess: () => {
+          toast.success(
+            editingId !== null
+              ? "Address updated successfully!"
+              : "Address added successfully!",
+          );
+
+          setShowForm(false);
+          setEditingId(null);
+          reset(emptyForm);
+        },
+        onError: (err: AxiosError<Record<string, unknown>>) => {
+          console.error("Address save error:", err);
+
+          const data = err.response?.data;
+          let fieldErrorFound = false;
+
+          if (data && typeof data === "object") {
+            addressFieldNames.forEach((field) => {
+              const fieldValue = data[field];
+
+              if (fieldValue) {
+                const message = Array.isArray(fieldValue)
+                  ? String(fieldValue[0])
+                  : String(fieldValue);
+
+                setError(field, {
+                  type: "server",
+                  message,
+                });
+
+                fieldErrorFound = true;
+              }
+            });
+          }
+
+          if (fieldErrorFound) {
+            toast.error("Please check your address details.");
+          } else {
+            const firstError =
+              data && typeof data === "object"
+                ? Object.values(data).flat()[0]
+                : null;
+
+            const detail =
+              data?.detail && typeof data.detail === "string"
+                ? data.detail
+                : null;
+
+            toast.error(
+              detail ||
+              (typeof firstError === "string" ? firstError : null) ||
+              "Unable to save address. Please try again.",
+            );
+          }
+        },
+      },
+    );
   };
 
   const handleDelete = (id: number) => {
-    deleteAddressMutation.mutate(id);
+    deleteAddressMutation.mutate(id, {
+      onSuccess: () => {
+        toast.success("Address deleted successfully!");
+      },
+      onError: (error: AxiosError<{ detail?: string }>) => {
+        console.error("Delete address error:", error);
+
+        toast.error(
+          error.response?.data?.detail ||
+          "Failed to delete address. Please try again.",
+        );
+      },
+    });
   };
 
   const addressFields: AddressField[] = [
@@ -332,8 +279,12 @@ function Profile() {
               </div>
 
               <div>
-                <h2 className="font-semibold text-[#10261f]">My Account</h2>
-                <p className="text-xs text-gray-400">ELYORA Customer</p>
+                <h2 className="font-semibold text-[#10261f]">
+                  My Account
+                </h2>
+                <p className="text-xs text-gray-400">
+                  ELYORA Customer
+                </p>
               </div>
             </div>
 
@@ -349,6 +300,7 @@ function Profile() {
                 <h2 className="text-xl font-bold text-[#10261f]">
                   Saved Addresses
                 </h2>
+
                 <p className="mt-1 text-sm text-gray-500">
                   Manage your delivery locations.
                 </p>
@@ -579,7 +531,9 @@ function Profile() {
                           <Trash2 size={15} />
                         )}
 
-                        {deletingId === address.id ? "Deleting..." : "Delete"}
+                        {deletingId === address.id
+                          ? "Deleting..."
+                          : "Delete"}
                       </button>
                     </div>
                   </div>

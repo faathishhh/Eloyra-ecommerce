@@ -1,47 +1,41 @@
 
-import { useState } from "react";
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
-
-import {
-  Lock,
-  Eye,
-  EyeOff,
-  ArrowRight,
-  ArrowLeft,
-  Loader2,
-  CheckCircle,
-} from "lucide-react";
+import { useState } from "react";
 
 import AuthLayout from "../../components/AuthLayout";
-import API from "../../api/axios";
+import { useResetPassword } from "../../service/auth/useAuth";
 
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
+import {
+  ArrowRight,
+  Eye,
+  EyeOff,
+  LoaderCircle,
+  Lock,
+} from "lucide-react";
 
-const resetPasswordSchema = z
+const schema = z
   .object({
     password: z
       .string()
-      .min(8, "Password must contain at least 8 characters."),
+      .min(8, "Password must be at least 8 characters"),
     confirmPassword: z
       .string()
-      .min(1, "Please confirm your password."),
+      .min(1, "Please confirm your password"),
   })
   .refine((data) => data.password === data.confirmPassword, {
-    message: "Passwords do not match.",
+    message: "Passwords do not match",
     path: ["confirmPassword"],
   });
 
-type ResetPasswordFormData = z.infer<typeof resetPasswordSchema>;
+type FormData = z.infer<typeof schema>;
 
 interface LocationState {
   email?: string;
+  otp?: string;
 }
 
 interface ApiErrorData {
@@ -51,9 +45,9 @@ interface ApiErrorData {
   confirm_password?: string[];
 }
 
-function ResetPassword() {
-  const location = useLocation();
+const ResetPassword = () => {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const state = location.state as LocationState | null;
   const email = state?.email || "";
@@ -61,231 +55,187 @@ function ResetPassword() {
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
 
+  const resetPasswordMutation = useResetPassword();
+
   const {
     register,
     handleSubmit,
     setError,
     formState: { errors },
-  } = useForm<ResetPasswordFormData>({
-    resolver: zodResolver(resetPasswordSchema),
-    defaultValues: {
-      password: "",
-      confirmPassword: "",
-    },
+  } = useForm<FormData>({
+    resolver: zodResolver(schema),
   });
 
-  const resetMutation = useMutation<
-    unknown,
-    Error | AxiosError<ApiErrorData>,
-    ResetPasswordFormData
-  >({
-    mutationFn: async (formData) => {
-      if (!email) {
-        throw new Error(
-          "Email address is missing. Please restart the password reset process."
-        );
-      }
+  const onSubmit = (formData: FormData) => {
+    if (!email) return;
 
-      const response = await API.post("reset-password/", {
+    resetPasswordMutation.mutate(
+      {
         email,
         new_password: formData.password,
         confirm_password: formData.confirmPassword,
-      });
-
-      return response.data;
-    },
-
-    onSuccess: () => {
-      navigate("/login", {
-        state: {
-          message: "Password reset successfully. Please log in.",
+      },
+      {
+        onSuccess: () => {
+          navigate("/login", {
+            state: {
+              message: "Password reset successfully. Please log in.",
+            },
+          });
         },
-      });
-    },
+        onError: (error: Error | AxiosError<ApiErrorData>) => {
+          const axiosError = error as AxiosError<ApiErrorData>;
+          const data = axiosError.response?.data;
 
-    onError: (error) => {
-      if ("response" in error && error.response) {
-        const data = error.response.data;
+          if (data?.new_password?.[0]) {
+            setError("password", {
+              type: "server",
+              message: data.new_password[0],
+            });
+            return;
+          }
 
-        const passwordError = data?.new_password?.[0];
-        const confirmPasswordError = data?.confirm_password?.[0];
+          if (data?.confirm_password?.[0]) {
+            setError("confirmPassword", {
+              type: "server",
+              message: data.confirm_password[0],
+            });
+            return;
+          }
 
-        if (passwordError) {
-          setError("password", {
-            type: "server",
-            message: passwordError,
-          });
-        }
-
-        if (confirmPasswordError) {
-          setError("confirmPassword", {
-            type: "server",
-            message: confirmPasswordError,
-          });
-        }
-
-        if (!passwordError && !confirmPasswordError) {
           setError("root.server", {
             type: "server",
             message:
               data?.detail ||
               data?.message ||
+              error.message ||
               "Unable to reset password. Please try again.",
           });
-        }
-
-        return;
-      }
-
-      setError("root.server", {
-        type: "server",
-        message: error.message,
-      });
-    },
-  });
-
-  const onSubmit = (formData: ResetPasswordFormData) => {
-    resetMutation.mutate(formData);
+        },
+      },
+    );
   };
+
+  const loading = resetPasswordMutation.isPending;
 
   return (
     <AuthLayout
       title="Create new password"
-      subtitle="Choose a strong password to keep your ELYORA account secure."
-      footer={
-        <Link
-          to="/login"
-          className="inline-flex items-center gap-2 text-[#1f5c46] font-semibold hover:text-[#10261f] transition"
-        >
-          <ArrowLeft size={16} />
-          Back to Login
-        </Link>
-      }
+      subtitle="Choose a strong password that you haven't used before."
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-        <div className="flex items-center gap-3 bg-[#f4efe4] border border-[#dfe5d6] p-3 rounded-xl">
-          <CheckCircle size={20} className="text-[#1f5c46] shrink-0" />
-
-          <p className="text-sm text-[#10261f]">
-            Set a new password for{" "}
-            <strong>{email || "your account"}</strong>
-          </p>
+        <div className="rounded-xl bg-[#b8e3d5]/30 p-4 text-sm text-[#092e2b]">
+          Resetting password for{" "}
+          <span className="font-semibold">
+            {email || "your account"}
+          </span>
         </div>
 
         {!email && (
-          <div className="bg-red-50 border border-red-100 text-red-600 text-sm p-3 rounded-xl">
-            Email address is missing. Please restart the password reset process.
-          </div>
+          <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
+            Email information is missing. Please restart the password reset
+            process.
+          </p>
         )}
 
         <div>
-          <Label
-            htmlFor="password"
-            className="block text-sm font-semibold text-[#10261f] mb-2"
-          >
-            New Password
-          </Label>
+          <label className="mb-2 block text-sm font-medium text-gray-700">
+            New password
+          </label>
 
           <div className="relative">
-            <Lock
-              size={18}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 z-10"
-            />
+            <Lock className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
 
-            <Input
-              id="password"
+            <input
               type={showPassword ? "text" : "password"}
               placeholder="Enter new password"
               {...register("password")}
-              className="w-full pl-11 pr-12 py-3.5 border border-gray-200 rounded-xl text-sm"
+              className="w-full rounded-xl border border-gray-200 bg-white py-3 pl-12 pr-12 outline-none transition focus:border-[#168675] focus:ring-2 focus:ring-[#168675]/10"
             />
 
             <button
               type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#1f5c46]"
+              onClick={() => setShowPassword((previous) => !previous)}
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
             >
-              {showPassword ? <EyeOff size={19} /> : <Eye size={19} />}
+              {showPassword ? (
+                <EyeOff className="h-5 w-5" />
+              ) : (
+                <Eye className="h-5 w-5" />
+              )}
             </button>
           </div>
 
           {errors.password && (
-            <p className="text-red-600 text-sm mt-2">
+            <p className="mt-1 text-sm text-red-500">
               {errors.password.message}
             </p>
           )}
         </div>
 
         <div>
-          <Label
-            htmlFor="confirmPassword"
-            className="block text-sm font-semibold text-[#10261f] mb-2"
-          >
-            Confirm New Password
-          </Label>
+          <label className="mb-2 block text-sm font-medium text-gray-700">
+            Confirm new password
+          </label>
 
           <div className="relative">
-            <Lock
-              size={18}
-              className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400 z-10"
-            />
+            <Lock className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
 
-            <Input
-              id="confirmPassword"
+            <input
               type={showConfirmPassword ? "text" : "password"}
               placeholder="Confirm new password"
               {...register("confirmPassword")}
-              className="w-full pl-11 pr-12 py-3.5 border border-gray-200 rounded-xl text-sm"
+              className="w-full rounded-xl border border-gray-200 bg-white py-3 pl-12 pr-12 outline-none transition focus:border-[#168675] focus:ring-2 focus:ring-[#168675]/10"
             />
 
             <button
               type="button"
               onClick={() =>
-                setShowConfirmPassword(!showConfirmPassword)
+                setShowConfirmPassword((previous) => !previous)
               }
-              className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-[#1f5c46]"
+              className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600"
             >
               {showConfirmPassword ? (
-                <EyeOff size={19} />
+                <EyeOff className="h-5 w-5" />
               ) : (
-                <Eye size={19} />
+                <Eye className="h-5 w-5" />
               )}
             </button>
           </div>
 
           {errors.confirmPassword && (
-            <p className="text-red-600 text-sm mt-2">
+            <p className="mt-1 text-sm text-red-500">
               {errors.confirmPassword.message}
             </p>
           )}
         </div>
 
         {errors.root?.server && (
-          <div className="bg-red-50 border border-red-100 text-red-600 text-sm p-3 rounded-xl">
+          <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
             {errors.root.server.message}
-          </div>
+          </p>
         )}
 
-        <Button
+        <button
           type="submit"
-          disabled={resetMutation.isPending || !email}
-          className="w-full bg-[#10261f] hover:bg-[#1f5c46] disabled:opacity-60 text-white py-3.5 rounded-xl font-semibold flex items-center justify-center gap-2 transition shadow-lg shadow-[#10261f]/10"
+          disabled={loading || !email}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#092e2b] py-3 font-semibold text-white transition hover:bg-[#168675] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {resetMutation.isPending ? (
+          {loading ? (
             <>
-              <Loader2 size={19} className="animate-spin" />
-              Updating Password...
+              <LoaderCircle className="h-5 w-5 animate-spin" />
+              Resetting...
             </>
           ) : (
             <>
-              Reset Password
-              <ArrowRight size={18} />
+              Reset password
+              <ArrowRight className="h-5 w-5" />
             </>
           )}
-        </Button>
+        </button>
       </form>
     </AuthLayout>
   );
-}
+};
 
 export default ResetPassword;

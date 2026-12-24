@@ -1,7 +1,5 @@
 
 import { useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { AxiosError } from "axios";
 import { ArrowUpRight, ShoppingBag, LoaderCircle } from "lucide-react";
 import { Link } from "react-router-dom";
 import {
@@ -11,28 +9,9 @@ import {
   useReducedMotion,
 } from "framer-motion";
 import type { Variants } from "framer-motion";
+
 import API from "../api/axios";
-
-interface Product {
-  id: number | string;
-  name: string;
-  description?: string | null;
-  price?: number | string | null;
-}
-
-interface ProductImage {
-  product: number | string;
-  image: string;
-}
-
-type ApiList<T> = T[] | {
-  results?: T[];
-};
-
-interface HomeFeaturedData {
-  products: Product[];
-  images: Record<string, string>;
-}
+import { useShopCatalog } from "../service/product/useProduct";
 
 const ease: [number, number, number, number] = [0.22, 1, 0.36, 1];
 
@@ -85,10 +64,6 @@ const lineV: Variants = {
   }),
 };
 
-function getList<T>(data: ApiList<T>): T[] {
-  return Array.isArray(data) ? data : data.results || [];
-}
-
 function ProductSection() {
   const sectionRef = useRef<HTMLElement | null>(null);
   const reduce = useReducedMotion();
@@ -108,53 +83,23 @@ function ProductSection() {
     reduce ? 0 : 140,
   ]);
 
+  // Product data comes from the shared product service.
   const {
     data,
     isPending: loading,
     isError,
-    error,
-  } = useQuery<HomeFeaturedData>({
-    queryKey: ["home-featured-products"],
-    queryFn: async () => {
-      const [productResponse, imageResponse] = await Promise.all([
-        API.get<ApiList<Product>>("products/"),
-        API.get<ApiList<ProductImage>>("product-images/"),
-      ]);
+  } = useShopCatalog();
 
-      const productData = getList(productResponse.data);
-      const imageData = getList(imageResponse.data);
+  const products = data?.products ?? [];
+  const images = data?.images ?? [];
 
-      const imageMap: Record<string, string> = {};
+  const getProductImage = (productId: number | string): string => {
+    const productImage = images.find(
+      (image) => String(image.product) === String(productId),
+    );
 
-      imageData.forEach((item) => {
-        const productId = String(item.product);
-
-        if (!imageMap[productId]) {
-          imageMap[productId] = item.image;
-        }
-      });
-
-      return {
-        products: productData,
-        images: imageMap,
-      };
-    },
-    staleTime: 1000 * 60 * 5,
-  });
-
-  const products = data?.products || [];
-  const images = data?.images || {};
-
-  if (isError) {
-    const errorMessage =
-      error instanceof AxiosError
-        ? error.response?.data || error.message
-        : error instanceof Error
-          ? error.message
-          : error;
-
-    console.error("Home featured products API Error:", errorMessage);
-  }
+    return productImage?.image_url || "";
+  };
 
   const getImageUrl = (imagePath?: string): string => {
     if (!imagePath) return "";
@@ -215,6 +160,7 @@ function ProductSection() {
         style={{ y: blobY }}
         className="pointer-events-none absolute -left-40 top-1/4 -z-10 h-[34rem] w-[34rem] rounded-full bg-[radial-gradient(closest-side,rgba(154,171,152,.35),transparent)]"
       />
+
       <motion.div
         aria-hidden="true"
         style={{ y: blobY }}
@@ -238,6 +184,7 @@ function ProductSection() {
             viewport={{ once: true, amount: 0.1 }}
             transition={{ duration: 3, ease: "easeInOut" }}
           />
+
           <motion.path
             d="M-40 700C220 560 360 900 640 820C940 734 1040 540 1260 640C1400 704 1450 800 1500 840"
             stroke="#10261f"
@@ -277,6 +224,7 @@ function ProductSection() {
                   Featured
                 </motion.span>
               </span>
+
               <span className="block overflow-hidden pb-2">
                 <motion.span
                   variants={lineV}
@@ -347,7 +295,7 @@ function ProductSection() {
             {products.slice(0, 8).map((product, index) => {
               const shape = shapes[index % shapes.length];
               const c = index % 4;
-              const productImage = images[String(product.id)];
+              const productImage = getProductImage(product.id);
 
               return (
                 <div
@@ -439,6 +387,7 @@ function ProductSection() {
                           <p className="text-[9px] uppercase tracking-wider text-forest/50">
                             Price
                           </p>
+
                           <span className="mt-1 block text-lg font-bold text-[#10261f]">
                             ₹{Number(product.price || 0).toFixed(2)}
                           </span>

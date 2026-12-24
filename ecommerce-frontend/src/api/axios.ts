@@ -33,14 +33,17 @@ let refreshPromise: Promise<string> | null = null;
 API.interceptors.response.use(
   (response) => response,
   async (error: AxiosError) => {
-    const originalRequest = error.config as RetryableRequest | undefined;
+    const originalRequest = error.config as
+      | RetryableRequest
+      | undefined;
 
     if (
       error.response?.status !== 401 ||
       !originalRequest ||
       originalRequest._retry ||
-      originalRequest.url?.includes("login/") ||
-      originalRequest.url?.includes("token/refresh/")
+      originalRequest.url?.includes("auth/login/") ||
+      originalRequest.url?.includes("auth/admin/login/") ||
+      originalRequest.url?.includes("auth/refresh/")
     ) {
       return Promise.reject(error);
     }
@@ -49,6 +52,7 @@ API.interceptors.response.use(
 
     if (!refresh) {
       localStorage.removeItem("access");
+      localStorage.removeItem("refresh");
       window.location.href = "/login";
       return Promise.reject(error);
     }
@@ -58,7 +62,10 @@ API.interceptors.response.use(
     try {
       if (!refreshPromise) {
         refreshPromise = axios
-          .post<{ access: string }>("/api/token/refresh/", { refresh })
+          .post<{ access: string }>(
+            "/api/auth/refresh/",
+            { refresh },
+          )
           .then((response) => {
             const newAccess = response.data.access;
             localStorage.setItem("access", newAccess);

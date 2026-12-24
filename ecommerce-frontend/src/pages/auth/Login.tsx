@@ -1,21 +1,16 @@
+
 import { useState } from "react";
 import type { ChangeEvent, FormEvent } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useMutation } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
 import { Eye, EyeOff, Mail, Lock, ArrowRight } from "lucide-react";
 
 import AuthLayout from "../../components/AuthLayout";
 import { useAuth } from "../../context/AuthContext";
-import API from "../../api/axios";
 
 interface LoginFormData {
   email: string;
   password: string;
-}
-
-interface LoginResult {
-  isAdmin: boolean;
 }
 
 interface ApiErrorData {
@@ -28,7 +23,7 @@ interface ApiErrorData {
 
 function Login() {
   const navigate = useNavigate();
-  const { login } = useAuth();
+  const { login, adminLogin } = useAuth();
 
   const [formData, setFormData] = useState<LoginFormData>({
     email: "",
@@ -37,62 +32,7 @@ function Login() {
 
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
-
-  const loginMutation = useMutation<
-    LoginResult,
-    AxiosError<ApiErrorData>,
-    LoginFormData
-  >({
-    mutationFn: async ({ email, password }) => {
-      // Step 1: Authenticate user
-      await login(email, password);
-
-      // Step 2: Check admin access
-      try {
-        await API.get("dashboard/");
-        return { isAdmin: true };
-      } catch (adminError) {
-        const status = (
-          adminError as AxiosError<ApiErrorData>
-        ).response?.status;
-
-        if (status === 403) {
-          return { isAdmin: false };
-        }
-
-        throw adminError;
-      }
-    },
-
-    onSuccess: ({ isAdmin }) => {
-      if (isAdmin) {
-        // Step 3: Trigger ELYORA loading animation
-        window.dispatchEvent(new Event("showElyoraLoader"));
-
-        // Step 4: Navigate to admin dashboard
-        navigate("/admin", { replace: true });
-      } else {
-        // Normal customer
-        navigate("/", { replace: true });
-      }
-    },
-
-    onError: (error) => {
-      console.error("Login error:", error.response?.data || error);
-
-      const data = error.response?.data;
-
-      setError(
-        data?.detail ||
-          data?.email?.[0] ||
-          data?.password?.[0] ||
-          error.message ||
-          "Invalid email or password.",
-      );
-    },
-  });
-
-  const loading = loginMutation.isPending;
+  const [loading, setLoading] = useState(false);
 
   const handleChange = (e: ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -103,11 +43,54 @@ function Login() {
     }));
   };
 
-  const handleSubmit = (e: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setError("");
+    setLoading(true);
 
-    loginMutation.mutate(formData);
+    try {
+      let isAdmin = false;
+
+      // Try admin login first.
+      try {
+        await adminLogin(formData.email, formData.password);
+        isAdmin = true;
+      } catch (adminError) {
+        const status = (
+          adminError as AxiosError<ApiErrorData>
+        ).response?.status;
+
+        if (status !== 401 && status !== 403) {
+          throw adminError;
+        }
+
+        // Try normal customer login.
+        await login(formData.email, formData.password);
+      }
+
+      if (isAdmin) {
+        window.dispatchEvent(new Event("showElyoraLoader"));
+        navigate("/admin", { replace: true });
+      } else {
+        navigate("/", { replace: true });
+      }
+    } catch (loginError) {
+      console.error("Login error:", loginError);
+
+      const data = (
+        loginError as AxiosError<ApiErrorData>
+      ).response?.data;
+
+      setError(
+        data?.detail ||
+          data?.email?.[0] ||
+          data?.password?.[0] ||
+          (loginError instanceof Error ? loginError.message : "") ||
+          "Invalid email or password.",
+      );
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (

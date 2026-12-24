@@ -1,15 +1,16 @@
+
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation } from "@tanstack/react-query";
 import type { AxiosError } from "axios";
 
 import { Eye, EyeOff, Mail, Lock, ArrowRight } from "lucide-react";
 
-import API from "../../api/axios";
 import AuthLayout from "../../components/AuthLayout";
+import { useRegister } from "../../service/auth/useAuth";
+import type { AuthApiError } from "../../service/auth/types";
 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -33,20 +34,14 @@ const registerSchema = z
 
 type RegisterFormData = z.infer<typeof registerSchema>;
 
-interface ApiErrorData {
-  detail?: string;
-  message?: string;
-  email?: string[];
-  password?: string[];
-  [key: string]: unknown;
-}
-
 function Register() {
   const navigate = useNavigate();
 
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [success, setSuccess] = useState("");
+
+  const registerMutation = useRegister();
 
   const {
     register,
@@ -63,71 +58,73 @@ function Register() {
     },
   });
 
-  const registerMutation = useMutation<
-    unknown,
-    AxiosError<ApiErrorData>,
-    RegisterFormData
-  >({
-    mutationFn: async (formData) => {
-      const response = await API.post("register/", {
-        email: formData.email,
-        password: formData.password,
-      });
-
-      return response.data;
-    },
-
-    onSuccess: (data) => {
-      console.log("Registration response:", data);
-
-      setSuccess("Account created successfully!");
-
-      setTimeout(() => {
-        navigate("/login");
-      }, 1500);
-    },
-
-    onError: (error) => {
-      console.error("Registration error:", error.response?.data || error);
-
-      const data = error.response?.data;
-
-      if (data?.email?.[0]) {
-        setError("email", {
-          type: "server",
-          message: data.email[0],
-        });
-      }
-
-      if (data?.password?.[0]) {
-        setError("password", {
-          type: "server",
-          message: data.password[0],
-        });
-      }
-
-      const serverMessage =
-        data?.detail ||
-        (!data?.email?.[0] && !data?.password?.[0]
-          ? "Registration failed. Please try again."
-          : "");
-
-      if (typeof serverMessage === "string" && serverMessage) {
-        setError("root.server", {
-          type: "server",
-          message: serverMessage,
-        });
-      }
-    },
-  });
-
   const loading = registerMutation.isPending;
 
   const onSubmit = (formData: RegisterFormData) => {
     setSuccess("");
     clearErrors("root");
 
-    registerMutation.mutate(formData);
+    registerMutation.mutate(
+      {
+        email: formData.email,
+        password: formData.password,
+        confirm_password: formData.confirmPassword,
+      },
+      {
+        onSuccess: () => {
+          setSuccess("Account created successfully!");
+
+          setTimeout(() => {
+            navigate("/login");
+          }, 1500);
+        },
+
+        onError: (error) => {
+          const data = (
+            error as AxiosError<AuthApiError>
+          ).response?.data;
+
+          console.error("Registration error:", data || error);
+
+          if (data?.email?.[0]) {
+            setError("email", {
+              type: "server",
+              message: data.email[0],
+            });
+          }
+
+          if (data?.password?.[0]) {
+            setError("password", {
+              type: "server",
+              message: data.password[0],
+            });
+          }
+
+          if (data?.confirm_password?.[0]) {
+            setError("confirmPassword", {
+              type: "server",
+              message: data.confirm_password[0],
+            });
+          }
+
+          const serverMessage =
+            data?.detail ||
+            data?.message ||
+            (!data?.email?.[0] &&
+            !data?.password?.[0] &&
+            !data?.confirm_password?.[0]
+              ? "Registration failed. Please try again."
+              : "");
+
+          if (typeof serverMessage === "string" && serverMessage) {
+            setError("root.server", {
+              type: "server",
+              message: serverMessage,
+            });
+          }
+        },
+      },
+    );
   };
 
   return (
@@ -147,23 +144,17 @@ function Register() {
       }
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
-        {/* SERVER ERROR */}
-
         {errors.root?.server?.message && (
           <div className="bg-red-50 border border-red-100 text-red-600 p-3 rounded-xl text-sm">
             {errors.root.server.message}
           </div>
         )}
 
-        {/* SUCCESS */}
-
         {success && (
           <div className="bg-green-50 border border-green-100 text-green-700 p-3 rounded-xl text-sm">
             {success}
           </div>
         )}
-
-        {/* EMAIL */}
 
         <div>
           <Label
@@ -194,8 +185,6 @@ function Register() {
             </p>
           )}
         </div>
-
-        {/* PASSWORD */}
 
         <div>
           <Label
@@ -234,8 +223,6 @@ function Register() {
             </p>
           )}
         </div>
-
-        {/* CONFIRM PASSWORD */}
 
         <div>
           <Label
@@ -280,8 +267,6 @@ function Register() {
             </p>
           )}
         </div>
-
-        {/* SUBMIT */}
 
         <Button
           type="submit"

@@ -1,9 +1,7 @@
 
 import { useEffect } from "react";
-import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import toast from "react-hot-toast";
-import type { AxiosResponse } from "axios";
 import {
   Package,
   ShoppingBag,
@@ -21,58 +19,11 @@ import {
 
 import Navbar from "../../components/Navbar";
 import API from "../../api/axios";
+import { useMyOrders } from "../../service/orders/useOrders";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
-
-interface OrderItem {
-  id: number | string;
-  product_image?: string | null;
-  product_name?: string | null;
-  colour?: string | null;
-  size?: string | null;
-  sku?: string | null;
-  quantity?: number | string | null;
-  price?: number | string | null;
-  line_total?: number | string | null;
-}
-
-interface Address {
-  full_name?: string | null;
-  phone?: string | null;
-  address_line?: string | null;
-  city?: string | null;
-  state?: string | null;
-  pincode?: string | null;
-  country?: string | null;
-}
-
-interface Payment {
-  payment_method?: string | null;
-  payment_status?: string | null;
-}
-
-interface Order {
-  id: number | string;
-  status?: string | null;
-  order_date?: string | null;
-  total_amount?: number | string | null;
-  order_items?: OrderItem[];
-  address_details?: Address | null;
-  payment?: Payment | null;
-  payment_method?: string | null;
-}
-
-type ApiList<T> = T[] | { results?: T[] };
-
-const getList = <T,>(response: AxiosResponse<ApiList<T>>): T[] =>
-  Array.isArray(response.data) ? response.data : response.data.results || [];
-
-const fetchOrders = async (): Promise<Order[]> => {
-  const response = await API.get<ApiList<Order>>("orders/");
-  return getList(response);
-};
 
 const formatDate = (date?: string | null): string => {
   if (!date) return "Date unavailable";
@@ -103,11 +54,7 @@ function MyOrders() {
     error,
     refetch,
     isFetching,
-  } = useQuery({
-    queryKey: ["my-orders"],
-    queryFn: fetchOrders,
-    staleTime: 1000 * 60 * 2,
-  });
+  } = useMyOrders();
 
   useEffect(() => {
     if (isError) {
@@ -166,7 +113,9 @@ function MyOrders() {
       <main className="mx-auto max-w-7xl px-6 py-12 md:px-12 lg:px-20">
         <div className="mb-8 flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 className="text-2xl font-bold text-[#10261f]">Order history</h2>
+            <h2 className="text-2xl font-bold text-[#10261f]">
+              Order history
+            </h2>
             <p className="mt-1 text-sm text-gray-500">
               {orders.length} {orders.length === 1 ? "order" : "orders"} found
             </p>
@@ -185,8 +134,13 @@ function MyOrders() {
 
         {loading ? (
           <div className="flex min-h-[40vh] flex-col items-center justify-center">
-            <LoaderCircle size={35} className="animate-spin text-[#1f5c46]" />
-            <p className="mt-4 text-sm text-gray-500">Loading your orders...</p>
+            <LoaderCircle
+              size={35}
+              className="animate-spin text-[#1f5c46]"
+            />
+            <p className="mt-4 text-sm text-gray-500">
+              Loading your orders...
+            </p>
           </div>
         ) : isError ? (
           <Card className="rounded-3xl border-[#dfe5d6] bg-white py-16 text-center shadow-none">
@@ -203,7 +157,9 @@ function MyOrders() {
                 disabled={isFetching}
                 className="mt-7 rounded-full bg-[#10261f] px-7 text-white hover:bg-[#1f5c46]"
               >
-                {isFetching && <LoaderCircle className="animate-spin" size={17} />}
+                {isFetching && (
+                  <LoaderCircle className="animate-spin" size={17} />
+                )}
                 {isFetching ? "Loading..." : "Try again"}
               </Button>
             </CardContent>
@@ -244,7 +200,9 @@ function MyOrders() {
               ].filter((part): part is string => Boolean(part));
 
               const hasAddress =
-                addressParts.length > 0 || address.full_name || address.phone;
+                addressParts.length > 0 ||
+                address.full_name ||
+                address.phone;
 
               const payment = order.payment || null;
               const paymentMethod =
@@ -276,7 +234,10 @@ function MyOrders() {
                   <CardContent className="p-5 sm:p-6">
                     <div className="grid gap-5 border-b border-gray-100 pb-6 sm:grid-cols-2">
                       <div className="flex items-center gap-3">
-                        <CalendarDays size={20} className="text-[#1f5c46]" />
+                        <CalendarDays
+                          size={20}
+                          className="text-[#1f5c46]"
+                        />
                         <div>
                           <p className="text-xs text-gray-400">Order date</p>
                           <p className="mt-1 text-sm font-semibold text-[#10261f]">
@@ -288,7 +249,9 @@ function MyOrders() {
                       <div className="flex items-center gap-3">
                         <Receipt size={20} className="text-[#1f5c46]" />
                         <div>
-                          <p className="text-xs text-gray-400">Total amount</p>
+                          <p className="text-xs text-gray-400">
+                            Total amount
+                          </p>
                           <p className="mt-1 text-sm font-bold text-[#10261f]">
                             ₹{formatPrice(order.total_amount)}
                           </p>
@@ -298,7 +261,10 @@ function MyOrders() {
 
                     <div className="pt-6">
                       <h4 className="mb-5 flex items-center gap-2 text-sm font-bold text-[#10261f]">
-                        <PackageCheck size={18} className="text-[#1f5c46]" />
+                        <PackageCheck
+                          size={18}
+                          className="text-[#1f5c46]"
+                        />
                         Purchased products
                       </h4>
 
@@ -319,7 +285,8 @@ function MyOrders() {
                                       alt={item.product_name || "Product"}
                                       className="h-full w-full object-cover"
                                       onError={(event) => {
-                                        event.currentTarget.style.display = "none";
+                                        event.currentTarget.style.display =
+                                          "none";
                                       }}
                                     />
                                   ) : (
@@ -350,13 +317,15 @@ function MyOrders() {
                                 </div>
 
                                 <div className="text-right">
-                                  <p className="text-xs text-gray-400">Item total</p>
+                                  <p className="text-xs text-gray-400">
+                                    Item total
+                                  </p>
                                   <p className="mt-1 font-bold text-[#10261f]">
                                     ₹
                                     {formatPrice(
                                       item.line_total ??
-                                        Number(item.price || 0) *
-                                          Number(item.quantity || 0),
+                                      Number(item.price || 0) *
+                                      Number(item.quantity || 0),
                                     )}
                                   </p>
                                 </div>

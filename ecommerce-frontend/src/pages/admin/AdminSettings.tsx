@@ -1,16 +1,8 @@
 
 import { useEffect, useState } from "react";
 import type { ChangeEvent, ComponentType } from "react";
-import { Link, NavLink } from "react-router-dom";
 import {
-  LayoutDashboard,
-  ShoppingBag,
-  Package,
-  Users,
-  Truck,
   Bell,
-  Menu,
-  X,
   User,
   Store,
   Globe,
@@ -25,7 +17,6 @@ import {
   Eye,
   EyeOff,
   ChevronRight,
-  ArrowUpRight,
   Clock,
   Languages,
   CreditCard,
@@ -85,12 +76,6 @@ interface SavedSettings {
   profileImagePreview?: string;
 }
 
-interface NavigationItem {
-  name: string;
-  path: string;
-  icon: IconType;
-}
-
 interface TabItem {
   name: string;
   icon: IconType;
@@ -105,25 +90,15 @@ interface ToggleProps {
 interface FieldProps {
   label: string;
   value: string;
-  onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
+  onChange: (
+    event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>,
+  ) => void;
   placeholder?: string;
   type?: string;
   icon?: IconType;
   multiline?: boolean;
   rows?: number;
 }
-
-// =====================================
-// NAVIGATION
-// =====================================
-
-const navigation: NavigationItem[] = [
-  { name: "Dashboard", path: "/admin", icon: LayoutDashboard },
-  { name: "Orders", path: "/admin/orders", icon: ShoppingBag },
-  { name: "Products", path: "/admin/products", icon: Package },
-  { name: "Customers", path: "/admin/customers", icon: Users },
-  { name: "Shipments", path: "/admin/shipments", icon: Truck },
-];
 
 // =====================================
 // INITIAL DATA
@@ -186,7 +161,6 @@ function AdminSettings() {
   const savedSettings = readSavedSettings();
 
   const [activeTab, setActiveTab] = useState("Profile");
-  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const [profile, setProfile] = useState<Profile>(
     savedSettings?.profile || initialProfile,
@@ -387,7 +361,9 @@ function AdminSettings() {
           return;
         }
 
-        toast.error("Password updates are not connected to the backend yet.");
+        toast.error(
+          "Password updates are not connected to the backend yet.",
+        );
         return;
       }
     }
@@ -453,7 +429,10 @@ function AdminSettings() {
 
       <div className="relative">
         {Icon && (
-          <Icon size={17} className="absolute left-3 top-3.5 text-slate-400" />
+          <Icon
+            size={17}
+            className="absolute left-3 top-3.5 text-slate-400"
+          />
         )}
 
         {multiline ? (
@@ -480,123 +459,21 @@ function AdminSettings() {
   );
 
   // =====================================
-  // SIDEBAR
-  // =====================================
-
-  const SidebarContent = () => (
-    <>
-      <div className="flex h-20 items-center justify-between border-b border-white/10 px-7">
-        <Link
-          to="/admin"
-          className="text-2xl font-semibold tracking-[0.2em] text-[#f4efe4]"
-        >
-          ELYORA
-        </Link>
-
-        <button
-          type="button"
-          aria-label="Close sidebar"
-          onClick={() => setSidebarOpen(false)}
-          className="text-white lg:hidden"
-        >
-          <X size={21} />
-        </button>
-      </div>
-
-      <div className="px-5 py-7">
-        <p className="mb-4 px-3 text-[10px] font-semibold uppercase tracking-[0.2em] text-slate-400">
-          Main Menu
-        </p>
-
-        <nav className="space-y-2">
-          {navigation.map((item) => {
-            const Icon = item.icon;
-
-            return (
-              <NavLink
-                key={item.name}
-                to={item.path}
-                end={item.path === "/admin"}
-                onClick={() => setSidebarOpen(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition-all ${
-                    isActive
-                      ? "bg-[#1f5c46] text-white shadow-lg shadow-black/10"
-                      : "text-slate-300 hover:bg-white/10 hover:text-white"
-                  }`
-                }
-              >
-                <Icon size={18} />
-                {item.name}
-              </NavLink>
-            );
-          })}
-        </nav>
-      </div>
-
-      <div className="mt-auto border-t border-white/10 p-5">
-        <Link
-          to="/"
-          className="flex items-center justify-between rounded-xl bg-white/5 px-4 py-3 text-sm text-slate-300 transition hover:bg-white/10 hover:text-white"
-        >
-          Visit Store <ArrowUpRight size={16} />
-        </Link>
-
-        <div className="mt-5 flex items-center gap-3 px-2">
-          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#d7e9df] font-semibold text-[#174632]">
-            A
-          </div>
-
-          <div>
-            <p className="text-sm font-medium text-white">Administrator</p>
-            <p className="text-xs text-slate-400">Store Admin</p>
-          </div>
-        </div>
-      </div>
-    </>
-  );
-
-  // =====================================
   // MAIN UI
   // =====================================
 
   return (
     <div className="min-h-screen bg-[#F4F7FA] text-slate-800">
-      {sidebarOpen && (
-        <button
-          type="button"
-          aria-label="Close sidebar overlay"
-          className="fixed inset-0 z-40 bg-black/50 lg:hidden"
-          onClick={() => setSidebarOpen(false)}
-        />
-      )}
 
-      <aside
-        className={`fixed inset-y-0 left-0 z-50 flex w-[260px] flex-col bg-[#142435] transition-transform duration-300 lg:translate-x-0 ${
-          sidebarOpen ? "translate-x-0" : "-translate-x-full"
-        }`}
-      >
-        <SidebarContent />
-      </aside>
-
-      <main className="min-h-screen lg:ml-[260px]">
+      <main className="min-h-screen">
         <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white/90 px-4 backdrop-blur-xl sm:px-8">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              aria-label="Open sidebar"
-              onClick={() => setSidebarOpen(true)}
-              className="rounded-lg p-2 hover:bg-slate-100 lg:hidden"
-            >
-              <Menu size={21} />
-            </button>
-
-            <div>
-              <p className="text-xs text-slate-400">Admin / Configuration</p>
-              <h1 className="text-lg font-semibold text-[#142435] sm:text-xl">
-                Admin Settings
-              </h1>
-            </div>
+          <div>
+            <p className="text-xs text-slate-400">
+              Admin / Configuration
+            </p>
+            <h1 className="text-lg font-semibold text-[#142435] sm:text-xl">
+              Admin Settings
+            </h1>
           </div>
 
           <div className="flex items-center gap-3">
@@ -648,7 +525,9 @@ function AdminSettings() {
                       <Icon size={19} />
 
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold">{tab.name}</p>
+                        <p className="text-sm font-semibold">
+                          {tab.name}
+                        </p>
                         <p className="mt-0.5 text-[10px] opacity-70">
                           {tab.description}
                         </p>
@@ -745,7 +624,9 @@ function AdminSettings() {
                       <Field
                         label="Full Name"
                         value={profile.name}
-                        onChange={(e) => updateProfile("name", e.target.value)}
+                        onChange={(e) =>
+                          updateProfile("name", e.target.value)
+                        }
                         placeholder="Your full name"
                         icon={User}
                       />
@@ -754,7 +635,9 @@ function AdminSettings() {
                         label="Email Address"
                         type="email"
                         value={profile.email}
-                        onChange={(e) => updateProfile("email", e.target.value)}
+                        onChange={(e) =>
+                          updateProfile("email", e.target.value)
+                        }
                         placeholder="admin@example.com"
                         icon={Mail}
                       />
@@ -762,7 +645,9 @@ function AdminSettings() {
                       <Field
                         label="Phone Number"
                         value={profile.phone}
-                        onChange={(e) => updateProfile("phone", e.target.value)}
+                        onChange={(e) =>
+                          updateProfile("phone", e.target.value)
+                        }
                         placeholder="+91 XXXXX XXXXX"
                         icon={Phone}
                       />
@@ -770,7 +655,9 @@ function AdminSettings() {
                       <Field
                         label="Role"
                         value={profile.role}
-                        onChange={(e) => updateProfile("role", e.target.value)}
+                        onChange={(e) =>
+                          updateProfile("role", e.target.value)
+                        }
                         placeholder="Administrator"
                         icon={ShieldCheck}
                       />
@@ -795,7 +682,9 @@ function AdminSettings() {
                       <Field
                         label="Store Name"
                         value={store.name}
-                        onChange={(e) => updateStore("name", e.target.value)}
+                        onChange={(e) =>
+                          updateStore("name", e.target.value)
+                        }
                         placeholder="Your store name"
                         icon={Store}
                       />
@@ -804,7 +693,9 @@ function AdminSettings() {
                         label="Store Email"
                         type="email"
                         value={store.email}
-                        onChange={(e) => updateStore("email", e.target.value)}
+                        onChange={(e) =>
+                          updateStore("email", e.target.value)
+                        }
                         placeholder="support@example.com"
                         icon={Mail}
                       />
@@ -812,7 +703,9 @@ function AdminSettings() {
                       <Field
                         label="Contact Number"
                         value={store.phone}
-                        onChange={(e) => updateStore("phone", e.target.value)}
+                        onChange={(e) =>
+                          updateStore("phone", e.target.value)
+                        }
                         placeholder="+91 XXXXX XXXXX"
                         icon={Phone}
                       />
@@ -820,7 +713,9 @@ function AdminSettings() {
                       <Field
                         label="Store Address"
                         value={store.address}
-                        onChange={(e) => updateStore("address", e.target.value)}
+                        onChange={(e) =>
+                          updateStore("address", e.target.value)
+                        }
                         placeholder="City, State, Country"
                         icon={MapPin}
                       />
@@ -878,9 +773,15 @@ function AdminSettings() {
                               <option value="INR">
                                 INR - Indian Rupee (₹)
                               </option>
-                              <option value="USD">USD - US Dollar ($)</option>
-                              <option value="AED">AED - UAE Dirham</option>
-                              <option value="EUR">EUR - Euro (€)</option>
+                              <option value="USD">
+                                USD - US Dollar ($)
+                              </option>
+                              <option value="AED">
+                                AED - UAE Dirham
+                              </option>
+                              <option value="EUR">
+                                EUR - Euro (€)
+                              </option>
                             </select>
                           </div>
                         </div>
@@ -934,7 +835,9 @@ function AdminSettings() {
                               <option value="Asia/Dubai">
                                 Gulf Standard Time (GMT+4)
                               </option>
-                              <option value="Europe/London">London Time</option>
+                              <option value="Europe/London">
+                                London Time
+                              </option>
                               <option value="America/New_York">
                                 Eastern Time
                               </option>
@@ -946,7 +849,10 @@ function AdminSettings() {
 
                     <div className="rounded-xl border border-[#e7eee9] bg-[#f8fbf9] p-4">
                       <div className="flex items-start gap-3">
-                        <Globe size={19} className="mt-0.5 text-[#1f5c46]" />
+                        <Globe
+                          size={19}
+                          className="mt-0.5 text-[#1f5c46]"
+                        />
                         <div>
                           <p className="text-sm font-semibold text-[#142435]">
                             Regional display
@@ -993,7 +899,8 @@ function AdminSettings() {
                         {
                           key: "newCustomers",
                           title: "New Customers",
-                          description: "Know when a new customer registers.",
+                          description:
+                            "Know when a new customer registers.",
                         },
                         {
                           key: "lowStock",
@@ -1004,7 +911,8 @@ function AdminSettings() {
                         {
                           key: "outOfStock",
                           title: "Out of Stock Alerts",
-                          description: "Get notified when a product runs out.",
+                          description:
+                            "Get notified when a product runs out.",
                         },
                         {
                           key: "promotionalUpdates",
@@ -1027,9 +935,13 @@ function AdminSettings() {
                           </div>
 
                           <Toggle
-                            checked={notifications[item.key as keyof Notifications]}
+                            checked={
+                              notifications[item.key as keyof Notifications]
+                            }
                             onChange={() =>
-                              updateNotification(item.key as keyof Notifications)
+                              updateNotification(
+                                item.key as keyof Notifications,
+                              )
                             }
                           />
                         </div>
@@ -1146,7 +1058,9 @@ function AdminSettings() {
 
                       <Toggle
                         checked={twoFactor}
-                        onChange={() => setTwoFactor((prev) => !prev)}
+                        onChange={() =>
+                          setTwoFactor((prev) => !prev)
+                        }
                       />
                     </div>
 

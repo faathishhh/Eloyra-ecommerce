@@ -1,6 +1,5 @@
 
 import PageBanner from "../../components/PageBanner";
-import { useMutation } from "@tanstack/react-query";
 import { useForm, type SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -16,7 +15,15 @@ import {
 import toast from "react-hot-toast";
 
 import Navbar from "../../components/Navbar";
-import API from "../../api/axios";
+
+import {
+  useSendContactMessage,
+} from "../../service/contact/useContact";
+
+import type {
+  ContactFormData,
+  ContactApiError,
+} from "../../service/contact/types";
 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -41,17 +48,6 @@ const contactSchema = z.object({
     .min(10, "Message must contain at least 10 characters."),
 });
 
-type ContactFormData = z.infer<typeof contactSchema>;
-
-interface ContactResponse {
-  detail?: string;
-}
-
-interface ApiErrorData {
-  detail?: string;
-  [key: string]: unknown;
-}
-
 const defaultValues: ContactFormData = {
   name: "",
   email: "",
@@ -72,56 +68,45 @@ function Contact() {
     mode: "onSubmit",
   });
 
-  const contactMutation = useMutation<
-    ContactResponse,
-    AxiosError<ApiErrorData>,
-    ContactFormData
-  >({
-    mutationFn: async (formData) => {
-      const response = await API.post<ContactResponse>("contact/", {
-        name: formData.name.trim(),
-        email: formData.email.trim(),
-        subject: formData.subject.trim(),
-        message: formData.message.trim(),
-      });
+  const contactMutation = useSendContactMessage();
 
-      return response.data;
-    },
+  const handleContactSubmit: SubmitHandler<ContactFormData> = (
+    formData,
+  ) => {
+    contactMutation.mutate(formData, {
+      onSuccess: (data) => {
+        toast.success(data?.detail || "Message sent successfully!");
+        reset(defaultValues);
+      },
 
-    onSuccess: (data) => {
-      toast.success(data?.detail || "Message sent successfully!");
-      reset(defaultValues);
-    },
+      onError: (error) => {
+        const apiError = error as AxiosError<ContactApiError>;
 
-    onError: (error) => {
-      console.error(
-        "Contact API Error:",
-        error.response?.data || error.message,
-      );
+        console.error(
+          "Contact API Error:",
+          apiError.response?.data || apiError.message,
+        );
 
-      const data = error.response?.data;
+        const data = apiError.response?.data;
 
-      if (data && typeof data === "object" && !data.detail) {
-        Object.entries(data).forEach(([field, messages]) => {
-          if (field in defaultValues) {
-            setError(field as keyof ContactFormData, {
-              type: "server",
-              message: Array.isArray(messages)
-                ? String(messages[0])
-                : String(messages),
-            });
-          }
-        });
-      }
+        if (data && typeof data === "object" && !data.detail) {
+          Object.entries(data).forEach(([field, messages]) => {
+            if (field in defaultValues) {
+              setError(field as keyof ContactFormData, {
+                type: "server",
+                message: Array.isArray(messages)
+                  ? String(messages[0])
+                  : String(messages),
+              });
+            }
+          });
+        }
 
-      toast.error(
-        data?.detail || "Failed to send message. Please try again.",
-      );
-    },
-  });
-
-  const handleContactSubmit: SubmitHandler<ContactFormData> = (formData) => {
-    contactMutation.mutate(formData);
+        toast.error(
+          data?.detail || "Failed to send message. Please try again.",
+        );
+      },
+    });
   };
 
   const loading = contactMutation.isPending;

@@ -1,22 +1,10 @@
 
-import { useQuery } from "@tanstack/react-query";
-import { AxiosError } from "axios";
 import { ArrowUpRight, Layers, LoaderCircle } from "lucide-react";
 import { Link } from "react-router-dom";
+
 import { Curtain } from "./motion";
 import CategoryMedia from "./CategoryMedia";
-import API from "../api/axios";
-
-interface Category {
-  id: number | string;
-  name: string;
-}
-
-type CategoryApiResponse =
-  | Category[]
-  | {
-      results?: Category[];
-    };
+import { useCategories } from "../service/category/useCategory";
 
 const getCategoryImage = (name = ""): string => {
   const category = name.toLowerCase();
@@ -44,29 +32,7 @@ function CategorySection() {
     data: categories = [],
     isPending: loading,
     isError,
-    error,
-  } = useQuery<Category[]>({
-    queryKey: ["home-categories"],
-    queryFn: async () => {
-      const response = await API.get<CategoryApiResponse>("categories/");
-
-      return Array.isArray(response.data)
-        ? response.data
-        : response.data.results || [];
-    },
-    staleTime: 1000 * 60 * 5,
-  });
-
-  if (isError) {
-    const errorMessage =
-      error instanceof AxiosError
-        ? error.response?.data || error.message
-        : error instanceof Error
-          ? error.message
-          : error;
-
-    console.error("Home Categories API Error:", errorMessage);
-  }
+  } = useCategories();
 
   return (
     <section className="bg-ivory px-5 py-20 sm:px-8 lg:px-12 lg:py-24">

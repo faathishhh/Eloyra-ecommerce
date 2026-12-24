@@ -1,33 +1,26 @@
 
-import { Link, useLocation, useNavigate } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation } from "@tanstack/react-query";
+import { useVerifyOtp } from "../../service/auth/useAuth";
 import type { AxiosError } from "axios";
 
+import AuthLayout from "../../components/AuthLayout";
 import {
   ArrowRight,
-  ArrowLeft,
+  LoaderCircle,
   ShieldCheck,
-  Loader2,
 } from "lucide-react";
 
-import AuthLayout from "../../components/AuthLayout";
-import API from "../../api/axios";
-
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Button } from "@/components/ui/button";
-
-const otpSchema = z.object({
+const schema = z.object({
   otp: z
     .string()
-    .length(6, "Please enter a valid 6-digit OTP.")
-    .regex(/^\d{6}$/, "OTP must contain only numbers."),
+    .length(6, "Enter the 6-digit verification code")
+    .regex(/^\d{6}$/, "Verification code must contain only numbers"),
 });
 
-type OTPFormData = z.infer<typeof otpSchema>;
+type FormData = z.infer<typeof schema>;
 
 interface LocationState {
   email?: string;
@@ -39,148 +32,128 @@ interface ApiErrorData {
   otp?: string[];
 }
 
-function VerifyOTP() {
-  const location = useLocation();
+const VerifyOTP = () => {
   const navigate = useNavigate();
+  const location = useLocation();
 
   const state = location.state as LocationState | null;
   const email = state?.email || "";
+
+  const verifyOtpMutation = useVerifyOtp();
 
   const {
     register,
     handleSubmit,
     setError,
     formState: { errors },
-  } = useForm<OTPFormData>({
-    resolver: zodResolver(otpSchema),
-    defaultValues: {
-      otp: "",
-    },
+  } = useForm<FormData>({
+    resolver: zodResolver(schema),
   });
 
-  const verifyMutation = useMutation<
-    string,
-    AxiosError<ApiErrorData>,
-    OTPFormData
-  >({
-    mutationFn: async (formData) => {
-      await API.post("verify-otp/", {
+  const onSubmit = (formData: FormData) => {
+    if (!email) return;
+
+    verifyOtpMutation.mutate(
+      {
         email,
         otp: formData.otp,
-      });
+      },
+      {
+        onSuccess: () => {
+          navigate("/reset-password", {
+            state: {
+              email,
+              otp: formData.otp,
+            },
+          });
+        },
+        onError: (error: AxiosError<ApiErrorData>) => {
+          const data = error.response?.data;
 
-      return formData.otp;
-    },
+          if (data?.otp?.[0]) {
+            setError("otp", {
+              type: "server",
+              message: data.otp[0],
+            });
+            return;
+          }
 
-    onSuccess: (otp) => {
-      navigate("/reset-password", {
-        state: { email, otp },
-      });
-    },
-
-    onError: (error) => {
-      const data = error.response?.data;
-
-      setError("root.server", {
-        type: "server",
-        message:
-          data?.detail ||
-          data?.otp?.[0] ||
-          data?.message ||
-          "Invalid OTP. Please try again.",
-      });
-    },
-  });
-
-  const onSubmit = (formData: OTPFormData) => {
-    verifyMutation.mutate(formData);
+          setError("root.server", {
+            type: "server",
+            message:
+              data?.detail ||
+              data?.message ||
+              "Invalid verification code. Please try again.",
+          });
+        },
+      },
+    );
   };
+
+  const loading = verifyOtpMutation.isPending;
 
   return (
     <AuthLayout
       title="Verify your email"
-      subtitle="Enter the verification code sent to your registered email address."
-      footer={
-        <Link
-          to="/forgot-password"
-          className="inline-flex items-center gap-2 text-[#1f5c46] font-semibold hover:text-[#10261f]"
-        >
-          <ArrowLeft size={16} />
-          Back
-        </Link>
-      }
+      subtitle="Enter the 6-digit verification code sent to your email address."
     >
       <form onSubmit={handleSubmit(onSubmit)} className="space-y-5">
-        <div className="text-center mb-6">
-          <div className="w-16 h-16 rounded-2xl bg-[#f4efe4] text-[#1f5c46] flex items-center justify-center mx-auto mb-4">
-            <ShieldCheck size={30} />
-          </div>
-
-          <p className="text-sm text-gray-500">
-            Verification code sent to
-          </p>
-
-          <p className="text-sm font-semibold text-[#10261f] mt-1">
-            {email || "Your registered email"}
-          </p>
+        <div className="rounded-xl bg-[#b8e3d5]/30 p-4 text-sm text-[#092e2b]">
+          Verification code sent to{" "}
+          <span className="font-semibold">{email || "your email"}</span>
         </div>
 
         <div>
-          <Label
-            htmlFor="otp"
-            className="block text-sm font-semibold text-[#10261f] mb-2"
-          >
-            Enter OTP
-          </Label>
+          <label className="mb-2 block text-sm font-medium text-gray-700">
+            Verification code
+          </label>
 
-          <Input
-            id="otp"
-            type="text"
-            inputMode="numeric"
-            maxLength={6}
-            placeholder="000000"
-            autoComplete="one-time-code"
-            {...register("otp", {
-              onChange: (event) => {
-                event.target.value = event.target.value.replace(/\D/g, "");
-              },
-            })}
-            className="w-full text-center tracking-[0.6em] text-2xl font-bold py-4 border border-gray-200 rounded-xl focus-visible:border-[#1f5c46] focus-visible:ring-[#1f5c46]/10"
-          />
+          <div className="relative">
+            <ShieldCheck className="absolute left-4 top-1/2 h-5 w-5 -translate-y-1/2 text-gray-400" />
+
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={6}
+              placeholder="Enter 6-digit code"
+              {...register("otp")}
+              className="w-full rounded-xl border border-gray-200 bg-white py-3 pl-12 pr-4 tracking-[0.3em] outline-none transition focus:border-[#168675] focus:ring-2 focus:ring-[#168675]/10"
+            />
+          </div>
 
           {errors.otp && (
-            <p className="text-red-600 text-sm mt-2">
+            <p className="mt-1 text-sm text-red-500">
               {errors.otp.message}
             </p>
           )}
         </div>
 
         {errors.root?.server && (
-          <div className="bg-red-50 border border-red-100 text-red-600 text-sm p-3 rounded-xl">
+          <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
             {errors.root.server.message}
-          </div>
+          </p>
         )}
 
-        <Button
+        <button
           type="submit"
-          disabled={verifyMutation.isPending || !email}
-          className="w-full bg-[#10261f] hover:bg-[#1f5c46] disabled:opacity-60 text-white py-3.5 rounded-xl font-semibold flex items-center justify-center gap-2 transition"
+          disabled={loading || !email}
+          className="flex w-full items-center justify-center gap-2 rounded-xl bg-[#092e2b] py-3 font-semibold text-white transition hover:bg-[#168675] disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {verifyMutation.isPending ? (
+          {loading ? (
             <>
-              <Loader2 size={19} className="animate-spin" />
+              <LoaderCircle className="h-5 w-5 animate-spin" />
               Verifying...
             </>
           ) : (
             <>
-              Verify OTP
-              <ArrowRight size={18} />
+              Verify code
+              <ArrowRight className="h-5 w-5" />
             </>
           )}
-        </Button>
+        </button>
       </form>
     </AuthLayout>
   );
-}
+};
 
 export default VerifyOTP;

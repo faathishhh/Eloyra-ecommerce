@@ -2,7 +2,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { AnimatePresence, motion } from "framer-motion";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+
 import {
   ShoppingBag,
   X,
@@ -16,71 +16,12 @@ import {
   Headset,
   CheckCircle2,
 } from "lucide-react";
-import type { AxiosResponse } from "axios";
-import API from "../api/axios";
 
-interface Cart {
-  id: number;
-  user: number | string;
-}
-
-interface CartItem {
-  id: number;
-  cart: number | string;
-  variant: number | string;
-  quantity: number | string;
-}
-
-interface Product {
-  id: number;
-  name: string;
-  price: number | string;
-}
-
-interface ProductVariant {
-  id: number;
-  product: number | string;
-  colour?: string | null;
-  size?: string | null;
-}
-
-interface ProductImage {
-  id: number;
-  product: number | string;
-  image?: string | null;
-}
-
-interface PaginatedResponse<T> {
-  results?: T[];
-}
-
-type ApiList<T> = T[] | PaginatedResponse<T>;
-
-interface CartDrawerData {
-  items: CartItem[];
-  products: Product[];
-  variants: ProductVariant[];
-  images: ProductImage[];
-}
-
-interface MutationItem extends CartItem {
-  change: number;
-}
-
-type CartMutationVariables =
-  | {
-      type: "quantity";
-      item: MutationItem;
-    }
-  | {
-      type: "remove";
-      item: CartItem;
-    };
-
-interface CartMutationResult {
-  type: "quantity" | "remove";
-  itemId: number;
-}
+import {
+  useCartItems,
+  useUpdateCartQuantity,
+  useRemoveCartItem,
+} from "../service/cart/useCart";
 
 interface CartUpdateEvent extends Event {
   detail?: {
@@ -88,166 +29,25 @@ interface CartUpdateEvent extends Event {
   };
 }
 
-function getList<T>(response: AxiosResponse<ApiList<T>>): T[] {
-  return Array.isArray(response.data)
-    ? response.data
-    : response.data?.results ?? [];
-}
-
-function getImageUrl(path?: string | null): string {
-  if (!path) return "";
-
-  if (path.startsWith("http")) return path;
-
-  return `${API.defaults.baseURL}${path.replace(/^\/+/, "")}`;
-}
-
-function getLoggedInUserId(): number | null {
-  try {
-    const token = localStorage.getItem("access");
-
-    if (!token) return null;
-
-    const payload = token.split(".")[1];
-
-    if (!payload) return null;
-
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-
-    const decoded = JSON.parse(
-      atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
-    ) as { user_id?: number | string };
-
-    const userId = Number(decoded.user_id);
-
-    return Number.isFinite(userId) ? userId : null;
-  } catch {
-    return null;
-  }
-}
-
-async function fetchCartDrawerData(): Promise<CartDrawerData> {
-  if (!localStorage.getItem("access")) {
-    return { items: [], products: [], variants: [], images: [] };
-  }
-
-  const [
-    cartResponse,
-    itemResponse,
-    productResponse,
-    variantResponse,
-    imageResponse,
-  ] = await Promise.all([
-    API.get<ApiList<Cart>>("carts/"),
-    API.get<ApiList<CartItem>>("cart-items/"),
-    API.get<ApiList<Product>>("products/"),
-    API.get<ApiList<ProductVariant>>("product-variants/"),
-    API.get<ApiList<ProductImage>>("product-images/"),
-  ]);
-
-  const carts = getList(cartResponse);
-  const cartItems = getList(itemResponse);
-  const userId = getLoggedInUserId();
-
-  const userCart =
-    carts.find((cart) => Number(cart.user) === userId) ||
-    (carts.length === 1 ? carts[0] : null);
-
-  const items = userCart
-    ? cartItems.filter(
-        (item) => Number(item.cart) === Number(userCart.id),
-      )
-    : [];
-
-  return {
-    items,
-    products: getList(productResponse),
-    variants: getList(variantResponse),
-    images: getList(imageResponse),
-  };
-}
-
 function CartDrawer() {
   const [isOpen, setIsOpen] = useState(false);
-  const queryClient = useQueryClient();
 
+  // Shared cart service
   const {
-    data: cartData = {
-      items: [],
-      products: [],
-      variants: [],
-      images: [],
-    },
+    data: items = [],
     isPending: loading,
     isFetching,
     isError,
     refetch: fetchCart,
-  } = useQuery({
-    queryKey: ["cart-drawer"],
-    queryFn: fetchCartDrawerData,
-    enabled: Boolean(localStorage.getItem("access")),
-    staleTime: 1000 * 60 * 2,
-  });
+  } = useCartItems();
 
-  const { items, products, variants, images } = cartData;
+  const updateQuantityMutation = useUpdateCartQuantity();
+  const removeItemMutation = useRemoveCartItem();
 
-  const refreshCartQueries = async () => {
-    await Promise.all([
-      queryClient.invalidateQueries({ queryKey: ["cart-drawer"] }),
-      queryClient.invalidateQueries({ queryKey: ["cart-page"] }),
-      queryClient.invalidateQueries({
-        queryKey: ["navbar-cart-count"],
-      }),
-    ]);
-  };
-
-  const cartMutation = useMutation<
-    CartMutationResult | null,
-    Error,
-    CartMutationVariables
-  >({
-    mutationFn: async ({ type, item }) => {
-      if (type === "quantity") {
-        const nextQuantity =
-          Number(item.quantity) + item.change;
-
-        if (nextQuantity < 1) return null;
-
-        await API.patch(`cart-items/${item.id}/`, {
-          quantity: nextQuantity,
-        });
-
-        return { type, itemId: item.id };
-      }
-
-      await API.delete(`cart-items/${item.id}/`);
-
-      return { type, itemId: item.id };
-    },
-
-    onSuccess: async () => {
-      await refreshCartQueries();
-      window.dispatchEvent(new Event("cartUpdated"));
-    },
-
-    onError: (mutationError) => {
-      console.error("Cart update error:", mutationError.message);
-    },
-  });
-
+  // Listen for cart updates and open the drawer when requested
   useEffect(() => {
     const handleCartUpdate = (event: Event) => {
       const cartEvent = event as CartUpdateEvent;
-
-      if (localStorage.getItem("access")) {
-        queryClient.invalidateQueries({
-          queryKey: ["cart-drawer"],
-        });
-
-        queryClient.invalidateQueries({
-          queryKey: ["navbar-cart-count"],
-        });
-      }
 
       if (cartEvent.detail?.open) {
         setIsOpen(true);
@@ -259,15 +59,18 @@ function CartDrawer() {
     return () => {
       window.removeEventListener("cartUpdated", handleCartUpdate);
     };
-  }, [queryClient]);
+  }, []);
 
+  // Close drawer with Escape key
   useEffect(() => {
     if (!isOpen) return;
 
     document.body.style.overflow = "hidden";
 
     const handleEscape = (event: KeyboardEvent) => {
-      if (event.key === "Escape") setIsOpen(false);
+      if (event.key === "Escape") {
+        setIsOpen(false);
+      }
     };
 
     window.addEventListener("keydown", handleEscape);
@@ -278,22 +81,16 @@ function CartDrawer() {
     };
   }, [isOpen]);
 
-  const getItemDetails = (item: CartItem) => {
-    const variant = variants.find(
-      (v) => Number(v.id) === Number(item.variant),
-    );
-
-    const product = products.find(
-      (p) => Number(p.id) === Number(variant?.product),
-    );
-
-    const image = images.find(
-      (img) => Number(img.product) === Number(product?.id),
-    );
-
-    return { variant, product, image };
+  // Cart item details are already enriched by cartApi.ts
+  const getItemDetails = (item: (typeof items)[number]) => {
+    return {
+      variant: item.variantDetails,
+      product: item.productDetails,
+      image: item.image,
+    };
   };
 
+  // Calculate subtotal
   const subtotal = items.reduce((total, item) => {
     const { product } = getItemDetails(item);
 
@@ -303,32 +100,48 @@ function CartDrawer() {
     );
   }, 0);
 
+  // Calculate total quantity
   const totalQuantity = items.reduce(
     (total, item) => total + Number(item.quantity || 0),
     0,
   );
 
-  const updatingId = cartMutation.isPending
-    ? cartMutation.variables?.item.id
-    : null;
+  const updatingId = updateQuantityMutation.isPending
+    ? updateQuantityMutation.variables?.itemId
+    : removeItemMutation.isPending
+      ? removeItemMutation.variables
+      : null;
 
-  const updateQuantity = (item: CartItem, change: number) => {
+  // Update quantity through cart service
+  const updateQuantity = (
+    item: (typeof items)[number],
+    change: number,
+  ) => {
     const nextQuantity = Number(item.quantity) + change;
 
-    if (nextQuantity < 1 || cartMutation.isPending) return;
+    if (nextQuantity < 1 || updatingId !== null) return;
 
-    cartMutation.mutate({
-      type: "quantity",
-      item: { ...item, change },
-    });
+    updateQuantityMutation.mutate(
+      {
+        itemId: Number(item.id),
+        quantity: nextQuantity,
+      },
+      {
+        onError: (error) => {
+          console.error("Cart quantity update error:", error);
+        },
+      },
+    );
   };
 
-  const removeItem = (item: CartItem) => {
-    if (cartMutation.isPending) return;
+  // Remove item through cart service
+  const removeItem = (item: (typeof items)[number]) => {
+    if (updatingId !== null) return;
 
-    cartMutation.mutate({
-      type: "remove",
-      item,
+    removeItemMutation.mutate(Number(item.id), {
+      onError: (error) => {
+        console.error("Cart remove error:", error);
+      },
     });
   };
 
@@ -456,9 +269,9 @@ function CartDrawer() {
                       >
                         <div className="flex gap-4">
                           <div className="flex h-24 w-24 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#f5f7f5] p-2">
-                            {image?.image ? (
+                            {image ? (
                               <img
-                                src={getImageUrl(image.image)}
+                                src={image}
                                 alt={product.name}
                                 className="h-full w-full object-contain"
                               />
@@ -479,7 +292,7 @@ function CartDrawer() {
 
                               <button
                                 type="button"
-                                disabled={updatingId === item.id}
+                                disabled={updatingId === Number(item.id)}
                                 onClick={() => removeItem(item)}
                                 className="shrink-0 p-1 text-[#9aa9a2] transition hover:text-red-500 disabled:opacity-40"
                                 aria-label="Remove item"
@@ -498,7 +311,7 @@ function CartDrawer() {
                                 <button
                                   type="button"
                                   disabled={
-                                    updatingId === item.id ||
+                                    updatingId === Number(item.id) ||
                                     Number(item.quantity) <= 1
                                   }
                                   onClick={() =>
@@ -515,7 +328,7 @@ function CartDrawer() {
 
                                 <button
                                   type="button"
-                                  disabled={updatingId === item.id}
+                                  disabled={updatingId === Number(item.id)}
                                   onClick={() =>
                                     updateQuantity(item, 1)
                                   }

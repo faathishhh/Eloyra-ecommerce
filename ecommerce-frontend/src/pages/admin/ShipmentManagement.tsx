@@ -1,84 +1,46 @@
-import { useMemo, useState } from "react";
-import { Link, NavLink } from "react-router-dom";
+
+import { useEffect, useMemo, useState } from "react";
 import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
-import type { AxiosError } from "axios";
-import { useForm } from "react-hook-form";
+  useForm,
+} from "react-hook-form";
 import type { SubmitHandler } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import toast from "react-hot-toast";
 
 import {
-  LayoutDashboard,
-  ShoppingBag,
-  Package,
-  Users,
   Truck,
-  Store,
-  Menu,
-  X,
-  Search,
-  RefreshCw,
   Plus,
   MapPin,
   Clock,
   CheckCircle2,
-  LoaderCircle,
-  Eye,
   Send,
   ChevronRight,
   PackageCheck,
   Hash,
+  Search,
+  RefreshCw,
+  LoaderCircle,
+  X,
+  Eye,
+  Package,
 } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
-import API from "../../api/axios";
+import {
+  useAdminShipments,
+  useAdminShipmentOrders,
+  useAdminShipmentTracking,
+  useCreateAdminShipment,
+  useUpdateAdminShipmentStatus,
+  useCreateAdminTrackingUpdate,
+} from "../../service/admin/shipments/useShipments";
 
-interface ApiList<T> {
-  results?: T[];
-}
-
-interface ApiErrorData {
-  detail?: string;
-  message?: string;
-}
-
-type Id = number | string;
-
-interface Order {
-  id: Id;
-  status?: string | null;
-  total_amount?: number | string | null;
-}
-
-interface Shipment {
-  id: Id;
-  order: Id;
-  courier_name: string;
-  tracking_number: string;
-  shipment_status: string;
-  [key: string]: unknown;
-}
-
-interface TrackingUpdate {
-  id: Id;
-  shipment: Id;
-  status: string;
-  location: string;
-  description: string;
-  updated_at: string;
-}
-
-interface NavigationItem {
-  label: string;
-  path: string;
-  icon: LucideIcon;
-  end?: boolean;
-}
+import type {
+  Shipment,
+  TrackingUpdate,
+  ShipmentFormValues,
+  TrackingFormValues,
+} from "../../service/admin/shipments/types";
 
 interface StatItem {
   label: string;
@@ -88,29 +50,16 @@ interface StatItem {
   description: string;
 }
 
-
-
-interface TrackingFormValues {
-  shipment: string;
-  status: string;
-  location: string;
-  description: string;
-}
-
-interface UpdateShipmentVariables {
-  shipmentId: Id;
-  status: string;
-}
-
-interface UpdateShipmentContext {
-  previousShipments?: Shipment[];
-}
-
-const getList = <T,>(data: T[] | ApiList<T> | null | undefined): T[] => {
-  if (Array.isArray(data)) return data;
-
-  return Array.isArray(data?.results) ? data.results : [];
-};
+const shipmentStatuses = [
+  { value: "pending", label: "Pending" },
+  { value: "label_created", label: "Label Created" },
+  { value: "picked_up", label: "Picked Up" },
+  { value: "in_transit", label: "In Transit" },
+  { value: "out_for_delivery", label: "Out for Delivery" },
+  { value: "delivered", label: "Delivered" },
+  { value: "failed", label: "Failed" },
+  { value: "returned", label: "Returned" },
+];
 
 const formatDate = (
   date: string | null | undefined,
@@ -129,41 +78,23 @@ const formatDate = (
   });
 };
 
-const statusStyles: Record<string, string> = {
-  pending: "bg-amber-50 text-amber-700",
-  shipped: "bg-blue-50 text-blue-700",
-  delivered: "bg-emerald-50 text-emerald-700",
-  cancelled: "bg-red-50 text-red-700",
+const formatStatus = (status: string) => {
+  return (
+    shipmentStatuses.find((item) => item.value === status)?.label ||
+    status.replaceAll("_", " ")
+  );
 };
 
-const navigation: NavigationItem[] = [
-  {
-    label: "Dashboard",
-    path: "/admin",
-    icon: LayoutDashboard,
-    end: true,
-  },
-  {
-    label: "Orders",
-    path: "/admin/orders",
-    icon: ShoppingBag,
-  },
-  {
-    label: "Products",
-    path: "/admin/products",
-    icon: Package,
-  },
-  {
-    label: "Customers",
-    path: "/admin/customers",
-    icon: Users,
-  },
-  {
-    label: "Shipments",
-    path: "/admin/shipments",
-    icon: Truck,
-  },
-];
+const statusStyles: Record<string, string> = {
+  pending: "bg-amber-50 text-amber-700",
+  label_created: "bg-violet-50 text-violet-700",
+  picked_up: "bg-blue-50 text-blue-700",
+  in_transit: "bg-cyan-50 text-cyan-700",
+  out_for_delivery: "bg-indigo-50 text-indigo-700",
+  delivered: "bg-emerald-50 text-emerald-700",
+  failed: "bg-red-50 text-red-700",
+  returned: "bg-orange-50 text-orange-700",
+};
 
 const shipmentSchema = z.object({
   order: z.string().min(1, "Please select an order."),
@@ -184,12 +115,7 @@ const trackingSchema = z.object({
   description: z.string().trim().min(3, "Enter a tracking description."),
 });
 
-type ShipmentFormValues = z.infer<typeof shipmentSchema>;
-
 function ShipmentManagement() {
-  const queryClient = useQueryClient();
-
-  const [sidebarOpen, setSidebarOpen] = useState(false);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [showCreate, setShowCreate] = useState(false);
@@ -197,55 +123,35 @@ function ShipmentManagement() {
   const [selectedShipment, setSelectedShipment] =
     useState<Shipment | null>(null);
 
+  // Queries
   const {
     data: shipments = [],
     isPending: shipmentsLoading,
     isFetching: shipmentsRefreshing,
     isError: shipmentsError,
     refetch: refetchShipments,
-  } = useQuery<Shipment[], AxiosError<ApiErrorData>>({
-    queryKey: ["admin-shipments"],
-    queryFn: async () => {
-      const response = await API.get<
-        Shipment[] | ApiList<Shipment>
-      >("shipments/");
-
-      return getList(response.data);
-    },
-  });
+  } = useAdminShipments();
 
   const {
     data: orders = [],
     isPending: ordersLoading,
     isError: ordersError,
     refetch: refetchOrders,
-  } = useQuery<Order[], AxiosError<ApiErrorData>>({
-    queryKey: ["admin-shipment-orders"],
-    queryFn: async () => {
-      const response = await API.get<
-        Order[] | ApiList<Order>
-      >("dashboard/orders/");
-
-      return getList(response.data);
-    },
-  });
+  } = useAdminShipmentOrders();
 
   const {
     data: tracking = [],
     isPending: trackingLoading,
     isError: trackingError,
     refetch: refetchTracking,
-  } = useQuery<TrackingUpdate[], AxiosError<ApiErrorData>>({
-    queryKey: ["admin-shipment-tracking"],
-    queryFn: async () => {
-      const response = await API.get<
-        TrackingUpdate[] | ApiList<TrackingUpdate>
-      >("shipment-tracking/");
+  } = useAdminShipmentTracking();
 
-      return getList(response.data);
-    },
-  });
+  // Mutations
+  const createMutation = useCreateAdminShipment();
+  const updateStatusMutation = useUpdateAdminShipmentStatus();
+  const trackingMutation = useCreateAdminTrackingUpdate();
 
+  // Forms
   const createForm = useForm<ShipmentFormValues>({
     resolver: zodResolver(shipmentSchema),
     defaultValues: {
@@ -259,182 +165,50 @@ function ShipmentManagement() {
     resolver: zodResolver(trackingSchema),
     defaultValues: {
       shipment: "",
-      status: "shipped",
+      status: "pending",
       location: "",
       description: "",
     },
   });
 
-  const createMutation = useMutation<
-    Shipment,
-    AxiosError<ApiErrorData>,
-    ShipmentFormValues
-  >({
-    mutationFn: async (values) => {
-      const response = await API.post<Shipment>("shipments/", {
-        order: Number(values.order),
-        courier_name: values.courier_name.trim(),
-        tracking_number: values.tracking_number.trim(),
-      });
-
-      return response.data;
-    },
-
-    onSuccess: (newShipment) => {
-      queryClient.setQueryData<Shipment[]>(
-        ["admin-shipments"],
-        (current = []) => [newShipment, ...current],
-      );
-
-      queryClient.invalidateQueries({
-        queryKey: ["admin-shipments"],
-      });
-
-      toast.success("Shipment created successfully!");
+  // Handle create success UI actions
+  useEffect(() => {
+    if (createMutation.isSuccess) {
       createForm.reset();
       setShowCreate(false);
-    },
+    }
+  }, [createMutation.isSuccess, createForm]);
 
-    onError: (error) => {
-      toast.error(
-        error.response?.data?.detail ||
-          error.response?.data?.message ||
-          "Unable to create shipment.",
-      );
-    },
-  });
-
-  const updateStatusMutation = useMutation<
-    Shipment,
-    AxiosError<ApiErrorData>,
-    UpdateShipmentVariables,
-    UpdateShipmentContext
-  >({
-    mutationFn: async ({ shipmentId, status }) => {
-      const response = await API.patch<Shipment>(
-        `shipments/${shipmentId}/`,
-        {
-          shipment_status: status,
-        },
-      );
-
-      return response.data;
-    },
-
-    onMutate: async ({ shipmentId, status }) => {
-      await queryClient.cancelQueries({
-        queryKey: ["admin-shipments"],
-      });
-
-      const previousShipments =
-        queryClient.getQueryData<Shipment[]>([
-          "admin-shipments",
-        ]);
-
-      queryClient.setQueryData<Shipment[]>(
-        ["admin-shipments"],
-        (current = []) =>
-          current.map((shipment) =>
-            Number(shipment.id) === Number(shipmentId)
-              ? { ...shipment, shipment_status: status }
-              : shipment,
-          ),
-      );
-
-      return { previousShipments };
-    },
-
-    onError: (error, _variables, context) => {
-      if (context?.previousShipments) {
-        queryClient.setQueryData(
-          ["admin-shipments"],
-          context.previousShipments,
-        );
-      }
-
-      toast.error(
-        error.response?.data?.detail ||
-          "Unable to update shipment status.",
-      );
-    },
-
-    onSuccess: () => {
-      toast.success("Shipment status updated.");
-    },
-
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["admin-shipments"],
-      });
-    },
-  });
-
-  const trackingMutation = useMutation<
-    TrackingUpdate,
-    AxiosError<ApiErrorData>,
-    TrackingFormValues
-  >({
-    mutationFn: async (values) => {
-      const response = await API.post<TrackingUpdate>(
-        "shipment-tracking/",
-        {
-          shipment: Number(values.shipment),
-          status: values.status,
-          location: values.location.trim(),
-          description: values.description.trim(),
-        },
-      );
-
-      return response.data;
-    },
-
-    onSuccess: (newUpdate) => {
-      queryClient.setQueryData<TrackingUpdate[]>(
-        ["admin-shipment-tracking"],
-        (current = []) => [newUpdate, ...current],
-      );
-
-      queryClient.invalidateQueries({
-        queryKey: ["admin-shipment-tracking"],
-      });
-
-      toast.success("Tracking update added!");
+  // Handle tracking success UI actions
+  useEffect(() => {
+    if (trackingMutation.isSuccess) {
       trackingForm.reset();
       setShowTracking(false);
-    },
+    }
+  }, [trackingMutation.isSuccess, trackingForm]);
 
-    onError: (error) => {
-      toast.error(
-        error.response?.data?.detail ||
-          error.response?.data?.message ||
-          "Unable to add tracking update.",
-      );
-    },
-  });
-
- 
-
+  // Available orders
   const availableOrders = useMemo(() => {
-    return orders.filter((order) => {
-      const alreadyHasShipment = shipments.some(
-        (shipment) =>
-          Number(shipment.order) === Number(order.id),
-      );
+    const shippedOrderIds = new Set(
+      shipments.map((shipment) => String(shipment.order)),
+    );
 
+    return orders.filter((order) => {
       return (
-        !alreadyHasShipment &&
-        String(order.status).toLowerCase() === "confirmed"
+        order.status.toLowerCase() === "confirmed" &&
+        !shippedOrderIds.has(String(order.order_id))
       );
     });
   }, [orders, shipments]);
 
+  // Search and status filtering
   const filteredShipments = useMemo(() => {
     return shipments.filter((shipment) => {
       const query = search.toLowerCase();
 
       const matchesSearch =
         String(shipment.order || "").includes(query) ||
-        String(shipment.courier_name || "")
+        String(shipment.carrier || "")
           .toLowerCase()
           .includes(query) ||
         String(shipment.tracking_number || "")
@@ -442,13 +216,13 @@ function ShipmentManagement() {
           .includes(query);
 
       const matchesStatus =
-        statusFilter === "all" ||
-        shipment.shipment_status === statusFilter;
+        statusFilter === "all" || shipment.status === statusFilter;
 
       return matchesSearch && matchesStatus;
     });
   }, [shipments, search, statusFilter]);
 
+  // Statistics
   const stats: StatItem[] = [
     {
       label: "Total Shipments",
@@ -459,17 +233,20 @@ function ShipmentManagement() {
     },
     {
       label: "Pending",
-      value: shipments.filter(
-        (item) => item.shipment_status === "pending",
-      ).length,
+      value: shipments.filter((item) => item.status === "pending").length,
       icon: Clock,
       color: "bg-amber-50 text-amber-600",
       description: "Awaiting dispatch",
     },
     {
-      label: "Shipped",
-      value: shipments.filter(
-        (item) => item.shipment_status === "shipped",
+      label: "In Progress",
+      value: shipments.filter((item) =>
+        [
+          "label_created",
+          "picked_up",
+          "in_transit",
+          "out_for_delivery",
+        ].includes(item.status),
       ).length,
       icon: Truck,
       color: "bg-blue-50 text-blue-600",
@@ -477,40 +254,37 @@ function ShipmentManagement() {
     },
     {
       label: "Delivered",
-      value: shipments.filter(
-        (item) => item.shipment_status === "delivered",
-      ).length,
+      value: shipments.filter((item) => item.status === "delivered").length,
       icon: CheckCircle2,
       color: "bg-emerald-50 text-emerald-600",
       description: "Successfully delivered",
     },
   ];
 
+  // Selected shipment tracking history
   const selectedTracking = tracking
     .filter(
-      (item) =>
-        Number(item.shipment) ===
-        Number(selectedShipment?.id),
+      (item: TrackingUpdate) =>
+        Number(item.shipment) === Number(selectedShipment?.id),
     )
     .sort(
-      (a, b) =>
-        new Date(b.updated_at).getTime() -
-        new Date(a.updated_at).getTime(),
+      (a: TrackingUpdate, b: TrackingUpdate) =>
+        new Date(b.created_at).getTime() -
+        new Date(a.created_at).getTime(),
     );
 
+  // Refresh all data
   const refreshAll = () => {
     refetchShipments();
     refetchOrders();
     refetchTracking();
   };
 
+  // Open tracking form
   const openTrackingForm = (shipment: Shipment) => {
     trackingForm.reset({
       shipment: String(shipment.id),
-      status:
-        shipment.shipment_status === "pending"
-          ? "shipped"
-          : shipment.shipment_status,
+      status: shipment.status,
       location: "",
       description: "",
     });
@@ -518,6 +292,7 @@ function ShipmentManagement() {
     setShowTracking(true);
   };
 
+  // Form handlers
   const handleCreateShipment: SubmitHandler<
     ShipmentFormValues
   > = (values) => {
@@ -530,139 +305,21 @@ function ShipmentManagement() {
     trackingMutation.mutate(values);
   };
 
-  const SidebarContent = () => (
-    <div className="flex h-full flex-col bg-[#142435] text-white">
-      <div className="flex h-20 items-center justify-between border-b border-white/10 px-6">
-        <Link to="/admin" className="flex items-center gap-3">
-          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#1f5c46]">
-            <ShoppingBag size={22} />
-          </div>
-
-          <div>
-            <h1 className="text-xl font-bold tracking-[0.15em]">
-              ELYORA
-            </h1>
-            <p className="text-[10px] tracking-[0.22em] text-slate-400">
-              ADMINISTRATION
-            </p>
-          </div>
-        </Link>
-
-        <button
-          onClick={() => setSidebarOpen(false)}
-          className="rounded-lg p-2 text-slate-400 hover:bg-white/10 lg:hidden"
-        >
-          <X size={20} />
-        </button>
-      </div>
-
-      <div className="px-5 pt-8">
-        <p className="mb-4 px-3 text-[10px] font-bold uppercase tracking-[0.2em] text-slate-500">
-          Main Menu
-        </p>
-
-        <nav className="space-y-2">
-          {navigation.map((item) => {
-            const Icon = item.icon;
-
-            return (
-              <NavLink
-                key={item.path}
-                to={item.path}
-                end={item.end}
-                onClick={() => setSidebarOpen(false)}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 rounded-xl px-4 py-3 text-sm font-medium transition ${
-                    isActive
-                      ? "bg-[#1f5c46] text-white shadow-lg shadow-[#1f5c46]/10"
-                      : "text-slate-400 hover:bg-white/5 hover:text-white"
-                  }`
-                }
-              >
-                <Icon size={19} />
-                {item.label}
-
-                {item.label === "Shipments" && (
-                  <span className="ml-auto rounded-full bg-white/15 px-2 py-0.5 text-[10px]">
-                    {shipments.length}
-                  </span>
-                )}
-              </NavLink>
-            );
-          })}
-        </nav>
-      </div>
-
-      <div className="mt-auto border-t border-white/10 p-5">
-        <div className="mb-4 rounded-xl bg-white/5 p-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#1f5c46] font-bold">
-              A
-            </div>
-
-            <div>
-              <p className="text-sm font-semibold">
-                Administrator
-              </p>
-              <p className="text-xs text-slate-400">
-                Store Management
-              </p>
-            </div>
-          </div>
-        </div>
-
-        <Link
-          to="/"
-          className="flex items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-400 transition hover:bg-white/5 hover:text-white"
-        >
-          <Store size={18} />
-          Visit Store
-        </Link>
-      </div>
-    </div>
-  );
-
   const loading =
     shipmentsLoading || ordersLoading || trackingLoading;
 
   return (
-    <div className="min-h-screen bg-[#F4F7FA]">
-      <aside className="fixed inset-y-0 left-0 z-40 hidden w-[260px] lg:block">
-        <SidebarContent />
-      </aside>
-
-      {sidebarOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden">
-          <button
-            aria-label="Close sidebar"
-            onClick={() => setSidebarOpen(false)}
-            className="absolute inset-0 bg-black/50"
-          />
-
-          <aside className="absolute inset-y-0 left-0 w-[280px] shadow-2xl">
-            <SidebarContent />
-          </aside>
-        </div>
-      )}
-
-      <main className="min-h-screen lg:ml-[260px]">
+    <div className="min-h-screen bg-[#F4F7FA] text-[#142435]">
+      <main className="min-h-screen">
         <header className="sticky top-0 z-30 flex h-20 items-center justify-between border-b border-slate-200 bg-white/95 px-4 backdrop-blur-md sm:px-8">
-          <div className="flex items-center gap-4">
-            <button
-              onClick={() => setSidebarOpen(true)}
-              className="rounded-xl border border-slate-200 p-2 text-slate-700 lg:hidden"
-            >
-              <Menu size={21} />
-            </button>
+          <div>
+            <p className="text-xs text-slate-400">
+              ELYORA / ADMIN / SHIPMENTS
+            </p>
 
-            <div>
-              <p className="text-xs text-slate-400">
-                ELYORA / ADMIN / SHIPMENTS
-              </p>
-              <h2 className="text-lg font-bold text-[#142435]">
-                Shipment Management
-              </h2>
-            </div>
+            <h2 className="text-lg font-bold text-[#142435]">
+              Shipment Management
+            </h2>
           </div>
 
           <div className="flex items-center gap-3">
@@ -674,9 +331,7 @@ function ShipmentManagement() {
             >
               <RefreshCw
                 size={18}
-                className={
-                  shipmentsRefreshing ? "animate-spin" : ""
-                }
+                className={shipmentsRefreshing ? "animate-spin" : ""}
               />
             </button>
 
@@ -803,16 +458,16 @@ function ShipmentManagement() {
 
                     <select
                       value={statusFilter}
-                      onChange={(e) =>
-                        setStatusFilter(e.target.value)
-                      }
+                      onChange={(e) => setStatusFilter(e.target.value)}
                       className="rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm outline-none focus:border-[#1f5c46]"
                     >
                       <option value="all">All Statuses</option>
-                      <option value="pending">Pending</option>
-                      <option value="shipped">Shipped</option>
-                      <option value="delivered">Delivered</option>
-                      <option value="cancelled">Cancelled</option>
+
+                      {shipmentStatuses.map((status) => (
+                        <option key={status.value} value={status.value}>
+                          {status.label}
+                        </option>
+                      ))}
                     </select>
                   </div>
                 </div>
@@ -832,10 +487,8 @@ function ShipmentManagement() {
                     </p>
 
                     <p className="mx-auto mt-2 max-w-md text-xs leading-5 text-slate-400">
-                      Your current backend shipment-list endpoint may only
-                      return shipments linked to the logged-in user's orders.
-                      Newly created shipments are added to this page's cache
-                      until the list is refreshed.
+                      Your backend returns shipments based on the logged-in
+                      user's permissions and associated orders.
                     </p>
 
                     <button
@@ -885,7 +538,7 @@ function ShipmentManagement() {
 
                             <td className="px-6 py-5">
                               <p className="text-sm font-semibold text-slate-700">
-                                {shipment.courier_name}
+                                {shipment.carrier || "Not assigned"}
                               </p>
 
                               <p className="mt-1 text-xs text-slate-400">
@@ -901,21 +554,19 @@ function ShipmentManagement() {
                                 />
 
                                 <span className="text-sm font-medium text-slate-600">
-                                  {shipment.tracking_number}
+                                  {shipment.tracking_number || "Not assigned"}
                                 </span>
                               </div>
                             </td>
 
                             <td className="px-6 py-5">
                               <span
-                                className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold capitalize ${
-                                  statusStyles[
-                                    shipment.shipment_status
-                                  ] || "bg-slate-100 text-slate-600"
-                                }`}
+                                className={`inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-semibold ${statusStyles[shipment.status] ||
+                                  "bg-slate-100 text-slate-600"
+                                  }`}
                               >
                                 <span className="h-1.5 w-1.5 rounded-full bg-current" />
-                                {shipment.shipment_status}
+                                {formatStatus(shipment.status)}
                               </span>
                             </td>
 
@@ -942,30 +593,24 @@ function ShipmentManagement() {
                                 </button>
 
                                 <select
-                                  value={shipment.shipment_status}
-                                  disabled={
-                                    updateStatusMutation.isPending
-                                  }
+                                  value={shipment.status}
+                                  disabled={updateStatusMutation.isPending}
                                   onChange={(e) =>
                                     updateStatusMutation.mutate({
                                       shipmentId: shipment.id,
                                       status: e.target.value,
                                     })
                                   }
-                                  className="max-w-32 rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs outline-none focus:border-[#1f5c46] disabled:opacity-50"
+                                  className="max-w-36 rounded-lg border border-slate-200 bg-white px-2 py-2 text-xs outline-none focus:border-[#1f5c46] disabled:opacity-50"
                                 >
-                                  <option value="pending">
-                                    Pending
-                                  </option>
-                                  <option value="shipped">
-                                    Shipped
-                                  </option>
-                                  <option value="delivered">
-                                    Delivered
-                                  </option>
-                                  <option value="cancelled">
-                                    Cancelled
-                                  </option>
+                                  {shipmentStatuses.map((status) => (
+                                    <option
+                                      key={status.value}
+                                      value={status.value}
+                                    >
+                                      {status.label}
+                                    </option>
+                                  ))}
                                 </select>
                               </div>
                             </td>
@@ -1057,8 +702,8 @@ function ShipmentManagement() {
                   <option value="">Choose an order</option>
 
                   {availableOrders.map((order) => (
-                    <option key={order.id} value={order.id}>
-                      Order #{order.id} — ₹{order.total_amount}
+                    <option key={order.order_id} value={order.order_id}>
+                      Order #{order.order_id} — ₹{order.amount}
                     </option>
                   ))}
                 </select>
@@ -1130,10 +775,7 @@ function ShipmentManagement() {
                   className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#1f5c46] py-3 text-sm font-semibold text-white hover:bg-[#174936] disabled:opacity-50"
                 >
                   {createMutation.isPending ? (
-                    <LoaderCircle
-                      size={18}
-                      className="animate-spin"
-                    />
+                    <LoaderCircle size={18} className="animate-spin" />
                   ) : (
                     <Plus size={18} />
                   )}
@@ -1176,9 +818,7 @@ function ShipmentManagement() {
             </div>
 
             <form
-              onSubmit={trackingForm.handleSubmit(
-                handleTrackingSubmit,
-              )}
+              onSubmit={trackingForm.handleSubmit(handleTrackingSubmit)}
               className="space-y-5"
             >
               <div>
@@ -1194,8 +834,7 @@ function ShipmentManagement() {
 
                   {shipments.map((shipment) => (
                     <option key={shipment.id} value={shipment.id}>
-                      Order #{shipment.order} —{" "}
-                      {shipment.tracking_number}
+                      Order #{shipment.order} — {shipment.tracking_number}
                     </option>
                   ))}
                 </select>
@@ -1216,14 +855,11 @@ function ShipmentManagement() {
                   {...trackingForm.register("status")}
                   className="w-full rounded-xl border border-slate-200 bg-white px-4 py-3 text-sm outline-none focus:border-[#1f5c46]"
                 >
-                  <option value="pending">Pending</option>
-                  <option value="shipped">Shipped</option>
-                  <option value="In Transit">In Transit</option>
-                  <option value="Out for Delivery">
-                    Out for Delivery
-                  </option>
-                  <option value="delivered">Delivered</option>
-                  <option value="cancelled">Cancelled</option>
+                  {shipmentStatuses.map((status) => (
+                    <option key={status.value} value={status.value}>
+                      {status.label}
+                    </option>
+                  ))}
                 </select>
 
                 {trackingForm.formState.errors.status && (
@@ -1285,10 +921,7 @@ function ShipmentManagement() {
                   className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#1f5c46] py-3 text-sm font-semibold text-white hover:bg-[#174936] disabled:opacity-50"
                 >
                   {trackingMutation.isPending ? (
-                    <LoaderCircle
-                      size={18}
-                      className="animate-spin"
-                    />
+                    <LoaderCircle size={18} className="animate-spin" />
                   ) : (
                     <Send size={17} />
                   )}
@@ -1343,18 +976,16 @@ function ShipmentManagement() {
                 </div>
 
                 <div className="rounded-xl bg-white/10 p-3">
-                  <Truck
-                    size={24}
-                    className="text-[#35D1BB]"
-                  />
+                  <Truck size={24} className="text-[#35D1BB]" />
                 </div>
               </div>
 
               <div className="mt-5 grid grid-cols-2 gap-4 border-t border-white/10 pt-4">
                 <div>
                   <p className="text-xs text-slate-400">Courier</p>
+
                   <p className="mt-1 text-sm font-semibold">
-                    {selectedShipment.courier_name}
+                    {selectedShipment.carrier || "Not assigned"}
                   </p>
                 </div>
 
@@ -1364,20 +995,18 @@ function ShipmentManagement() {
                   </p>
 
                   <p className="mt-1 break-all text-sm font-semibold">
-                    {selectedShipment.tracking_number}
+                    {selectedShipment.tracking_number || "Not assigned"}
                   </p>
                 </div>
               </div>
 
               <div className="mt-4">
                 <span
-                  className={`inline-flex rounded-full px-3 py-1.5 text-xs font-semibold capitalize ${
-                    statusStyles[
-                      selectedShipment.shipment_status
-                    ] || "bg-slate-100 text-slate-600"
-                  }`}
+                  className={`inline-flex rounded-full px-3 py-1.5 text-xs font-semibold ${statusStyles[selectedShipment.status] ||
+                    "bg-slate-100 text-slate-600"
+                    }`}
                 >
-                  {selectedShipment.shipment_status}
+                  {formatStatus(selectedShipment.status)}
                 </span>
               </div>
             </div>
@@ -1417,24 +1046,21 @@ function ShipmentManagement() {
                     <div className="absolute -left-[7px] top-1 h-3 w-3 rounded-full bg-[#1f5c46] ring-4 ring-[#f4efe4]" />
 
                     <p className="font-semibold capitalize text-[#142435]">
-                      {String(item.status).replaceAll("_", " ")}
+                      {formatStatus(item.status)}
                     </p>
 
                     <p className="mt-2 flex items-center gap-2 text-sm text-slate-600">
-                      <MapPin
-                        size={15}
-                        className="text-[#1f5c46]"
-                      />
-                      {item.location}
+                      <MapPin size={15} className="text-[#1f5c46]" />
+                      {item.location || "Location not provided"}
                     </p>
 
                     <p className="mt-2 text-sm leading-6 text-slate-500">
-                      {item.description}
+                      {item.description || "No description provided."}
                     </p>
 
                     <p className="mt-2 flex items-center gap-2 text-xs text-slate-400">
                       <Clock size={13} />
-                      {formatDate(item.updated_at)}
+                      {formatDate(item.created_at)}
                     </p>
                   </div>
                 ))}

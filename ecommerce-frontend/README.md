@@ -1,53 +1,49 @@
 # ELYORA – Premium E-Commerce Web Application
 
-A modern, responsive full-stack e-commerce application built with React, Vite, and Django REST Framework, designed to deliver a premium and seamless online shopping experience.
+A modern, responsive full-stack e-commerce application built with **React 19, TypeScript, Vite, Tailwind CSS v4 and Django REST Framework**.
+
+ELYORA provides a premium online shopping experience with customer authentication, product browsing, cart and wishlist management, checkout, order tracking and a dedicated admin dashboard.
+
+**Repository:** [Eloyra-ecommerce](https://github.com/faathishhh/Eloyra-ecommerce)
+
+---
 
 ## Project Overview
 
-ELYORA is a full-stack e-commerce web application with a React-based frontend integrated with a Django REST Framework backend.
+ELYORA is a full-stack e-commerce application with a React and TypeScript frontend connected to a Django REST Framework backend.
 
-The application provides customers with a complete shopping experience, including account registration, authentication, product browsing, cart management, wishlist, checkout, order management, and shipment tracking.
+The application includes two major interfaces:
 
-It also includes an admin interface for managing products, orders, customers, and shipments.
+- **Customer interface:** Shopping, authentication, profile, cart, wishlist, checkout and order management.
+- **Admin interface:** Dashboard, product, category, inventory, order, customer, payment, coupon, shipment and contact-message management.
+
+The frontend uses a feature-based architecture with dedicated API services, TypeScript types and reusable TanStack Query hooks.
 
 ## Technology Stack
 
 ### Frontend
 
-- React.js
+- React 19
+- TypeScript
 - Vite
-- JavaScript
 - Tailwind CSS v4
 - React Router DOM
 - Axios
 - TanStack Query
+- TanStack Query Devtools
 - React Hook Form
 - Zod
-- shadcn/ui
+- Framer Motion
 - Lucide React
 - React Hot Toast
-- Framer Motion
+- Base UI and Radix UI
 
 ### Backend
 
 - Python
-- Django 6.0.1
+- Django
 - Django REST Framework
 - JWT Authentication
-
-## Design
-
-ELYORA follows a premium, minimal, and modern e-commerce design.
-
-**Brand colour palette:**
-
-- Deep Forest Green: `#092e2b`
-- Secondary Green: `#123b36`
-- Accent Teal: `#168675`
-- Mint: `#b8e3d5`
-- Background: `#f8faf8`
-
-The interface is responsive and designed to provide a consistent user experience across desktop, tablet, and mobile devices.
 
 ## Features
 
@@ -56,177 +52,316 @@ The interface is responsive and designed to provide a consistent user experience
 - Responsive home page
 - Product browsing and category filtering
 - Product details and variant selection
-- Search and product filtering
+- Product search and filtering
 - Shopping cart management
 - Wishlist management
-- Add-to-cart interactions
 - Checkout and delivery address selection
 - Order confirmation
 - Order history and order details
-- Customer authentication
-- Registration and OTP verification
-- Contact page
+- Customer registration and login
+- OTP verification
+- Forgot and reset password
 - Customer profile management
+- Contact page
+- Shipment tracking
 
 ### Admin Dashboard
 
-- Admin dashboard with statistics
-- Order management
+- Dashboard statistics
 - Product management
+- Category management
+- Product attributes and attribute values
+- Inventory and stock management
+- Order management
 - Customer management
-- Shipment management
-- Shipment tracking updates
-- Search and status filtering
+- Coupon management
+- Payment management
+- Shipment management and tracking updates
+- Contact-message management
+- Search, filtering and status management
 
-### Frontend Architecture
+## Frontend Architecture
 
-- Reusable React components
-- Modular page structure
-- Centralized Axios configuration
-- JWT authentication handling
-- Protected routes
-- Server-state management with TanStack Query
+The frontend follows a feature-based service architecture.
+
+### Architecture principles
+
+- TypeScript for application-wide type safety
+- Feature-organized service modules
+- Centralized Axios instance
+- Dedicated API functions
+- Separate TypeScript types
+- Reusable TanStack Query hooks
+- Shared authentication context
+- Protected customer and admin routes
 - Form validation with React Hook Form and Zod
-- Reusable UI components with shadcn/ui
-- Responsive layouts and animations
-- Toast notifications
+- Reusable components and UI elements
 
-## Project Structure
+### Service layer
+
+Each feature separates its API requests, types and query hooks.
 
 ```text
-ELYORA/
-├── E COMMERCE/
-│   └── Django backend
+src/
+├── api/
+│   └── axios.ts
 │
-├── ecommerce-frontend/
-│   ├── public/
-│   ├── src/
-│   │   ├── api/
-│   │   ├── assets/
-│   │   ├── components/
-│   │   │   └── ui/
-│   │   ├── context/
-│   │   ├── layouts/
-│   │   ├── pages/
-│   │   │   ├── auth/
-│   │   │   ├── shop/
-│   │   │   ├── cart/
-│   │   │   ├── orders/
-│   │   │   └── admin/
-│   │   ├── routes/
-│   │   ├── App.jsx
-│   │   ├── index.css
-│   │   └── main.jsx
-│   ├── package.json
-│   └── vite.config.js
+├── components/
+│   ├── admin/
+│   └── ui/
 │
-├── .gitignore
-└── README.md
+├── context/
+│   └── AuthContext.tsx
+│
+├── pages/
+│   ├── account/
+│   ├── admin/
+│   ├── auth/
+│   └── shop/
+│
+├── service/
+│   ├── address/
+│   ├── admin/
+│   │   ├── access/
+│   │   ├── attributes/
+│   │   ├── categories/
+│   │   ├── contact/
+│   │   ├── coupons/
+│   │   ├── customers/
+│   │   ├── dashboard/
+│   │   ├── inventory/
+│   │   ├── orders/
+│   │   ├── payments/
+│   │   ├── products/
+│   │   └── shipments/
+│   ├── auth/
+│   ├── cart/
+│   ├── category/
+│   ├── checkout/
+│   ├── contact/
+│   ├── orders/
+│   ├── product/
+│   ├── review/
+│   └── wishlist/
+│
+├── App.tsx
+├── main.tsx
+└── index.css
 ```
 
-## Backend API Integration
+### Service module convention
 
-The frontend communicates with the Django REST Framework backend using Axios.
+A typical service feature contains:
 
-The integrated API modules include:
+```text
+feature/
+├── types.ts
+├── featureApi.ts
+└── useFeature.ts
+```
 
-- Authentication and user management
-- Products and categories
-- Product images and variants
-- Inventory management
-- Shopping carts and cart items
-- Wishlists
-- Customer addresses
-- Orders and order items
-- Payments and transactions
-- Shipments and shipment tracking
-- Coupons and reviews
-- Admin dashboard and management
+- `types.ts` – TypeScript interfaces and types.
+- `featureApi.ts` – Backend API functions using the shared Axios instance.
+- `useFeature.ts` – TanStack Query hooks and server-state management.
+
+Not every feature needs all three files.
+
+## Design
+
+ELYORA follows a premium, minimal and modern visual style.
+
+| Colour | Hex |
+|---|---|
+| Deep Forest Green | `#092e2b` |
+| Secondary Green | `#123b36` |
+| Accent Teal | `#168675` |
+| Mint | `#b8e3d5` |
+| Background | `#f8faf8` |
+
+The interface is designed for desktop, tablet and mobile devices.
+
+---
 
 ## Installation and Setup
+
+### Prerequisites
+
+- Node.js and npm
+- Python
+- Git
+- Visual Studio Code (recommended)
 
 ### 1. Clone the repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
+git clone https://github.com/faathishhh/Eloyra-ecommerce.git
+cd Eloyra-ecommerce
 ```
 
-### 2. Navigate to the frontend
+### 2. Start the Django backend
 
-```bash
+Open a terminal and navigate to the backend folder:
+
+```powershell
+cd "E COMMERCE"
+```
+
+Create and activate a virtual environment:
+
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+```
+
+Install the backend dependencies using the backend's dependency file, if provided:
+
+```powershell
+pip install -r requirements.txt
+```
+
+Apply database migrations:
+
+```powershell
+python manage.py migrate
+```
+
+Start the development server:
+
+```powershell
+python manage.py runserver 0.0.0.0:8000
+```
+
+The backend will be available at:
+
+```text
+http://localhost:8000/
+```
+
+### 3. Start the React frontend
+
+Open another terminal:
+
+```powershell
 cd ecommerce-frontend
 ```
 
-### 3. Install dependencies
+Install frontend dependencies:
 
 ```bash
 npm install
 ```
 
-### 4. Configure the backend connection
-
-Configure the Django backend proxy in `vite.config.js` according to your development environment.
-
-### 5. Start the development server
+Start the Vite development server:
 
 ```bash
 npm run dev
 ```
 
-The frontend will normally be available at:
+The frontend will be available at:
 
 ```text
 http://localhost:5173/
 ```
 
-## Authentication
+### 4. Backend API configuration
+
+The shared Axios instance uses:
+
+```text
+/api/
+```
+
+The Vite development proxy forwards API requests to the configured Django backend.
+
+The current development configuration uses a Microsoft Dev Tunnel backend URL. For local development without a tunnel, configure the proxy target in `vite.config.ts` to:
+
+```text
+http://localhost:8000
+```
+
+Keep development and production API URLs appropriately configured for each environment.
+
+---
+
+## Development Commands
+
+Run these commands from `ecommerce-frontend/`.
+
+| Command | Description |
+|---|---|
+| `npm run dev` | Start development server |
+| `npm run build` | Create production build |
+| `npm run preview` | Preview production build |
+| `npm run lint` | Run ESLint |
+| `npx tsc -b` | Run TypeScript project checks |
+
+---
+
+## Authentication and API Handling
 
 ELYORA uses JWT-based authentication.
 
-The frontend communicates with the backend authentication endpoints, handles access and refresh tokens, and attaches the access token to authenticated API requests.
+The frontend includes:
 
-Protected pages are managed through the application's authentication and routing structure.
+- Customer and admin login flows
+- Access and refresh token handling
+- Authorization headers through Axios interceptors
+- Automatic token refresh and request retry
+- Protected customer routes
+- Separate admin permission verification
+- Shared authentication context
+
+Server data is managed using TanStack Query, while API functions are centralized in the feature-based service layer.
+
+---
 
 ## Development Status
 
-**Frontend:**
+### Frontend
 
-- Main customer-facing pages implemented
-- Authentication interfaces integrated
-- Product and category pages implemented
-- Cart and wishlist functionality integrated
-- Checkout and order-related interfaces implemented
-- Admin dashboard pages implemented
+- React and TypeScript frontend implemented
+- Feature-based service architecture established
+- Customer-facing pages integrated
+- Admin dashboard and management pages integrated
+- Centralized Axios configuration
+- Authentication and protected routing
 - TanStack Query integration
-- React Hook Form and Zod validation
-- Reusable shadcn/ui components
+- Form validation and notifications
+- Responsive UI and animations
 
-**Backend Integration:**
+### Verification
 
-The frontend API integration is implemented across the major application modules. Final end-to-end verification and resolution of remaining backend-dependent issues are ongoing with the backend developer.
+The TypeScript project check has been run successfully:
 
-## Future Enhancements
+```bash
+npx tsc -b
+```
+
+Additional production-build, lint and end-to-end checks should be run before deployment.
+
+### Future Improvements
 
 - Complete end-to-end testing
-- Finalize payment integration
-- Verify all authentication and token-refresh flows
-- Improve performance and loading states
-- Complete deployment configuration
-- Additional UI and user experience improvements
+- Verify payment workflows
+- Test authentication and refresh-token scenarios
+- Optimize performance
+- Finalize production deployment configuration
+- Continue accessibility and UI improvements
+
+---
 
 ## Developer
 
 **Project:** ELYORA – Premium E-Commerce Web Application
 
-**Frontend:** React.js + Vite
+**Frontend:** React, TypeScript, Vite and Tailwind CSS
 
-**Backend:** Django REST Framework
+**Backend:** Django and Django REST Framework
 
-**GitHub:** https://github.com/faathishhh/Elyora
+**GitHub:** https://github.com/faathishhh/Eloyra-ecommerce
 
 ---
 
-_ELYORA – Discover More. Shop Better._
+*ELYORA – Discover More. Shop Better.*
 
-Developed with a focus on premium design, responsive user experience, reusable architecture, and
- REST API integration.
+Built with a focus on premium design, responsive user experience, maintainable architecture and reliable API integration.

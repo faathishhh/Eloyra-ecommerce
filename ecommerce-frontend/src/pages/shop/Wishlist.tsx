@@ -1,6 +1,6 @@
+
 import { useState } from "react";
 import PageBanner from "../../components/PageBanner";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import {
   Heart,
@@ -14,228 +14,21 @@ import type { AxiosError } from "axios";
 
 import Navbar from "../../components/Navbar";
 import CartDrawer from "../../components/CartDrawer";
-import API from "../../api/axios";
 
-interface ApiList<T> {
-  results?: T[];
-}
+import {
+  useWishlistPage,
+  useRemoveWishlistItem,
+} from "../../service/wishlist/useWishlist";
 
-interface WishlistRecord {
-  id: number | string;
-  user: number | string;
-}
+import { getWishlistImageUrl } from "../../service/wishlist/wishlistApi";
+import type { WishlistApiError } from "../../service/wishlist/types";
 
-interface WishlistItem {
-  id: number | string;
-  wishlist: number | string;
-  product: number | string;
-  variant: number | string;
-}
-
-interface Product {
-  id: number | string;
-  name: string;
-  description?: string | null;
-  price: number | string;
-}
-
-interface ProductImage {
-  id: number | string;
-  product: number | string;
-  image?: string | null;
-}
-
-interface ProductVariant {
-  id: number | string;
-  product: number | string;
-  size?: string | null;
-  colour?: string | null;
-}
-
-interface InventoryRecord {
-  id: number | string;
-  variant: number | string;
-  stock_quantity: number | string;
-}
-
-interface WishlistProductItem extends WishlistItem {
-  variantData: ProductVariant | null;
-  productData: Product;
-  image: string;
-  availableVariant: ProductVariant | null;
-}
-
-interface Cart {
-  id: number | string;
-  user: number | string;
-}
-
-interface AddToCartVariables {
-  itemId: number | string;
-  variantId: number | string;
-  productName: string;
-}
-
-interface ApiErrorData {
-  detail?: string;
-  message?: string;
-  [key: string]: unknown;
-}
-
-const getList = <T,>(
-  response: { data: T[] | ApiList<T> },
-): T[] => {
-  return Array.isArray(response.data)
-    ? response.data
-    : response.data.results || [];
-};
-
-const getLoggedInUserId = (): number | null => {
-  try {
-    const token = localStorage.getItem("access");
-    if (!token) return null;
-
-    const payload = token.split(".")[1];
-    if (!payload) return null;
-
-    const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
-
-    const decoded = JSON.parse(
-      atob(normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=")),
-    );
-
-    return Number(decoded.user_id);
-  } catch {
-    return null;
-  }
-};
-
-const getImageUrl = (path?: string | null): string => {
-  if (!path) return "";
-  if (path.startsWith("http")) return path;
-
-  return `${API.defaults.baseURL}${path.replace(/^\/+/, "")}`;
-};
-
-const getApiErrorMessage = (
-  error: AxiosError<ApiErrorData>,
-): string => {
-  const data = error.response?.data;
-
-  if (typeof data?.detail === "string") return data.detail;
-  if (typeof data?.message === "string") return data.message;
-
-  if (data && typeof data === "object") {
-    const messages = Object.values(data)
-      .flatMap((value) => (Array.isArray(value) ? value : [value]))
-      .filter((value): value is string => typeof value === "string");
-
-    if (messages.length) return messages.join(" ");
-  }
-
-  return error.message || "Something went wrong. Please try again.";
-};
-
-// ==========================================
-// FETCH WISHLIST DATA
-// ==========================================
-
-const fetchWishlist = async (): Promise<WishlistProductItem[]> => {
-  const [
-    wishlistRes,
-    itemsRes,
-    productsRes,
-    imagesRes,
-    variantsRes,
-    inventoryRes,
-  ] = await Promise.all([
-    API.get<WishlistRecord[] | ApiList<WishlistRecord>>("wishlists/"),
-    API.get<WishlistItem[] | ApiList<WishlistItem>>("wishlist-items/"),
-    API.get<Product[] | ApiList<Product>>("products/"),
-    API.get<ProductImage[] | ApiList<ProductImage>>("product-images/"),
-    API.get<ProductVariant[] | ApiList<ProductVariant>>("product-variants/"),
-    API.get<InventoryRecord[] | ApiList<InventoryRecord>>("inventory/"),
-  ]);
-
-  const wishlists = getList(wishlistRes);
-  const items = getList(itemsRes);
-  const products = getList(productsRes);
-  const images = getList(imagesRes);
-  const variants = getList(variantsRes);
-  const inventory = getList(inventoryRes);
-
-  const userId = getLoggedInUserId();
-
-  const currentWishlist =
-    wishlists.find((wishlist) => Number(wishlist.user) === userId) ||
-    (wishlists.length === 1 ? wishlists[0] : null);
-
-  if (!currentWishlist) return [];
-
-  const currentItems = items.filter(
-    (item) => Number(item.wishlist) === Number(currentWishlist.id),
-  );
-
-  const mappedItems = currentItems
-    .map((item) => {
-      const productId = Number(item.product);
-
-      const product = products.find((p) => Number(p.id) === productId);
-
-      const variant = variants.find(
-        (v) => Number(v.id) === Number(item.variant),
-      );
-
-      const resolvedProduct =
-        product ||
-        products.find((p) => Number(p.id) === Number(variant?.product));
-
-      const image = images.find(
-        (img) => Number(img.product) === Number(resolvedProduct?.id),
-      );
-
-      const productVariants = variants.filter(
-        (v) => Number(v.product) === Number(resolvedProduct?.id),
-      );
-
-      const availableVariant = productVariants.find((v) => {
-        const stockRecord = inventory.find(
-          (stock) => Number(stock.variant) === Number(v.id),
-        );
-
-        return stockRecord && Number(stockRecord.stock_quantity) > 0;
-      });
-
-      return {
-        ...item,
-        variantData: variant || availableVariant || null,
-        productData: resolvedProduct || null,
-        image: image?.image || "",
-        availableVariant: availableVariant || null,
-      };
-    })
-    .filter(
-      (
-        item,
-      ): item is WishlistProductItem => item.productData !== null,
-    );
-
-  return mappedItems;
-};
-
-// ==========================================
-// WISHLIST COMPONENT
-// ==========================================
+import { useAddToCart } from "../../service/cart/useCart";
 
 function Wishlist() {
-  const queryClient = useQueryClient();
-
   const [message, setMessage] = useState("");
 
-  // ==========================================
-  // WISHLIST QUERY
-  // ==========================================
-
+  // Wishlist query
   const {
     data: wishlistItems = [],
     isPending: loading,
@@ -243,167 +36,76 @@ function Wishlist() {
     error,
     refetch,
     isFetching,
-  } = useQuery<WishlistProductItem[], AxiosError<ApiErrorData>>({
-    queryKey: ["wishlist-page"],
-    queryFn: fetchWishlist,
-    staleTime: 1000 * 60 * 2,
-  });
+  } = useWishlistPage();
 
-  // ==========================================
-  // REMOVE WISHLIST MUTATION
-  // ==========================================
+  // Remove wishlist mutation
+  const removeMutation = useRemoveWishlistItem();
 
-  const removeMutation = useMutation<
-    number | string,
-    AxiosError<ApiErrorData>,
-    number | string,
-    { previousItems: WishlistProductItem[] | undefined }
-  >({
-    mutationFn: async (itemId) => {
-      await API.delete(`wishlist-items/${itemId}/`);
-      return itemId;
-    },
+  // Add to cart mutation
+  const addToCartMutation = useAddToCart();
 
-    onMutate: async (itemId) => {
-      await queryClient.cancelQueries({
-        queryKey: ["wishlist-page"],
-      });
+  // Error message helper
+  const getApiErrorMessage = (
+    error: Error | AxiosError<WishlistApiError>,
+  ): string => {
+    if ("isAxiosError" in error && error.isAxiosError) {
+      const data = error.response?.data;
 
-      const previousItems =
-        queryClient.getQueryData<WishlistProductItem[]>(["wishlist-page"]);
+      if (typeof data?.detail === "string") return data.detail;
+      if (typeof data?.message === "string") return data.message;
 
-      queryClient.setQueryData<WishlistProductItem[]>(
-        ["wishlist-page"],
-        (previous = []) =>
-          previous.filter((item) => Number(item.id) !== Number(itemId)),
-      );
-
-      return { previousItems };
-    },
-
-    onError: (err, _itemId, context) => {
-      if (context?.previousItems) {
-        queryClient.setQueryData(
-          ["wishlist-page"],
-          context.previousItems,
-        );
-      }
-
-      console.error("Remove Wishlist Error:", err.response?.data || err);
-
-      setMessage(
-        err.response?.data?.detail || "Unable to remove this product.",
-      );
-    },
-
-    onSuccess: () => {
-      setMessage("Product removed from your wishlist.");
-    },
-
-    onSettled: () => {
-      queryClient.invalidateQueries({
-        queryKey: ["wishlist-page"],
-      });
-
-      queryClient.invalidateQueries({
-        queryKey: ["products-wishlist"],
-      });
-    },
-  });
-
-  // ==========================================
-  // ADD TO CART MUTATION
-  // ==========================================
-
-  const addToCartMutation = useMutation<
-    unknown,
-    Error | AxiosError<ApiErrorData>,
-    AddToCartVariables
-  >({
-    mutationFn: async ({ variantId }) => {
-      const cartResponse = await API.get<Cart[] | ApiList<Cart>>("carts/");
-      const carts = getList(cartResponse);
-      const userId = getLoggedInUserId();
-
-      let cart =
-        carts.find((currentCart) => Number(currentCart.user) === userId) ||
-        (carts.length === 1 ? carts[0] : null);
-
-      if (!cart) {
-        if (carts.length > 0) {
-          throw new Error(
-            "Unable to identify your cart. Please log out and log in again.",
+      if (data && typeof data === "object") {
+        const messages = Object.values(data)
+          .flatMap((value) =>
+            Array.isArray(value) ? value : [value],
+          )
+          .filter(
+            (value): value is string =>
+              typeof value === "string",
           );
-        }
 
-        const createResponse = await API.post<Cart>("carts/", {});
-        cart = createResponse.data;
+        if (messages.length) return messages.join(" ");
       }
+    }
 
-      if (!cart?.id) {
-        throw new Error("Your cart could not be identified.");
-      }
+    return error.message || "Something went wrong. Please try again.";
+  };
 
-      return API.post("cart-items/", {
-        cart: cart.id,
-        variant: variantId,
-        quantity: 1,
-      });
-    },
-
-    onSuccess: async (_, variables) => {
-      await queryClient.invalidateQueries({
-        queryKey: ["cart-page"],
-      });
-
-      await queryClient.invalidateQueries({
-        queryKey: ["checkout-data"],
-      });
-
-      window.dispatchEvent(
-        new CustomEvent("cartUpdated", {
-          detail: { open: true },
-        }),
-      );
-
-      setMessage(`${variables.productName} added to your cart!`);
-    },
-
-    onError: (err) => {
-      console.error("Add to Cart Error:", err);
-
-      if ("isAxiosError" in err && err.isAxiosError) {
-        setMessage(getApiErrorMessage(err));
-      } else {
-        setMessage(err.message || "Unable to add this product to your cart.");
-      }
-    },
-  });
-
-  // ==========================================
-  // REMOVE HANDLER
-  // ==========================================
-
+  // Remove handler
   const removeItem = (itemId: number | string) => {
-    if (removeMutation.isPending || addToCartMutation.isPending) {
+    if (
+      removeMutation.isPending ||
+      addToCartMutation.isPending
+    ) {
       return;
     }
 
     setMessage("");
-    removeMutation.mutate(itemId);
+
+    removeMutation.mutate(itemId, {
+      onSuccess: () => {
+        setMessage("Product removed from your wishlist.");
+      },
+      onError: (err) => {
+        console.error("Remove Wishlist Error:", err);
+        setMessage(
+          "Unable to remove this product.",
+        );
+      },
+    });
   };
 
-  // ==========================================
-  // ADD TO CART HANDLER
-  // ==========================================
-
-  const addToCart = (item: WishlistProductItem) => {
+  // Add to cart handler
+  const addToCart = (item: (typeof wishlistItems)[number]) => {
     if (!localStorage.getItem("access")) {
       setMessage("Please log in to add products to your cart.");
       return;
     }
 
-    if (addToCartMutation.isPending || removeMutation.isPending) {
+    if (
+      addToCartMutation.isPending ||
+      removeMutation.isPending
+    ) {
       return;
     }
 
@@ -416,16 +118,25 @@ function Wishlist() {
 
     setMessage("");
 
-    addToCartMutation.mutate({
-      itemId: item.id,
-      variantId: variant.id,
-      productName: item.productData.name,
-    });
+    addToCartMutation.mutate(
+      {
+        productId: item.productData.id,
+        productName: item.productData.name,
+        variantId: variant.id,
+      },
+      {
+        onSuccess: () => {
+          setMessage(
+            `${item.productData.name} added to your cart!`,
+          );
+        },
+        onError: (err) => {
+          console.error("Add to Cart Error:", err);
+          setMessage(getApiErrorMessage(err));
+        },
+      },
+    );
   };
-
-  // ==========================================
-  // MAIN UI
-  // ==========================================
 
   return (
     <div className="min-h-screen bg-[#f8faf8]">
@@ -469,7 +180,10 @@ function Wishlist() {
 
         {loading ? (
           <div className="flex min-h-[300px] items-center justify-center">
-            <LoaderCircle className="animate-spin text-[#1f5c46]" size={35} />
+            <LoaderCircle
+              className="animate-spin text-[#1f5c46]"
+              size={35}
+            />
           </div>
         ) : isError ? (
           <div className="rounded-3xl bg-white px-6 py-20 text-center">
@@ -480,7 +194,7 @@ function Wishlist() {
             </h2>
 
             <p className="mt-2 text-sm text-gray-500">
-              {error?.response?.data?.detail ||
+              {(error as AxiosError<WishlistApiError>)?.response?.data?.detail ||
                 error?.message ||
                 "Unable to load your wishlist. Please try again."}
             </p>
@@ -549,8 +263,9 @@ function Wishlist() {
 
                 const isAddingThisItem =
                   addToCartMutation.isPending &&
-                  Number(addToCartMutation.variables?.itemId) ===
-                    Number(item.id);
+                  Number(
+                    addToCartMutation.variables?.variantId,
+                  ) === Number(item.availableVariant?.id);
 
                 const isRemovingThisItem =
                   removeMutation.isPending &&
@@ -567,13 +282,16 @@ function Wishlist() {
                     >
                       {item.image ? (
                         <img
-                          src={getImageUrl(item.image)}
+                          src={getWishlistImageUrl(item.image)}
                           alt={product.name}
                           loading="lazy"
                           className="h-full w-full object-contain p-7 transition duration-500 group-hover:scale-110"
                         />
                       ) : (
-                        <ShoppingBag size={45} className="text-gray-300" />
+                        <ShoppingBag
+                          size={45}
+                          className="text-gray-300"
+                        />
                       )}
 
                       <span className="absolute right-4 top-4 flex h-9 w-9 items-center justify-center rounded-full bg-white text-red-500 shadow-sm">
@@ -597,9 +315,7 @@ function Wishlist() {
 
                       {item.variantData && (
                         <p className="mt-2 text-xs text-gray-400">
-                          {[item.variantData.size, item.variantData.colour]
-                            .filter(Boolean)
-                            .join(" · ")}
+                          {item.variantData.name}
                         </p>
                       )}
 
@@ -615,7 +331,10 @@ function Wishlist() {
                           className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-[#10261f] px-3 py-3 text-sm font-semibold text-white transition hover:bg-[#1f5c46] disabled:cursor-not-allowed disabled:opacity-50"
                         >
                           {isAddingThisItem ? (
-                            <LoaderCircle size={16} className="animate-spin" />
+                            <LoaderCircle
+                              size={16}
+                              className="animate-spin"
+                            />
                           ) : (
                             <ShoppingBag size={16} />
                           )}
@@ -634,7 +353,10 @@ function Wishlist() {
                           className="flex h-11 w-11 items-center justify-center rounded-xl border border-red-100 text-red-500 transition hover:bg-red-50 disabled:opacity-50"
                         >
                           {isRemovingThisItem ? (
-                            <LoaderCircle size={17} className="animate-spin" />
+                            <LoaderCircle
+                              size={17}
+                              className="animate-spin"
+                            />
                           ) : (
                             <Trash2 size={17} />
                           )}

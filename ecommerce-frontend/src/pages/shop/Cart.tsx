@@ -1,11 +1,6 @@
 
 import { useState } from "react";
-import {
-  useMutation,
-  useQuery,
-  useQueryClient,
-} from "@tanstack/react-query";
-import type { AxiosResponse, AxiosError } from "axios";
+import type { AxiosError } from "axios";
 import { Link } from "react-router-dom";
 
 import {
@@ -25,153 +20,23 @@ import {
 
 import Navbar from "../../components/Navbar";
 import PageBanner from "../../components/PageBanner";
-import API from "../../api/axios";
+
+import {
+  useCartItems,
+  useUpdateCartQuantity,
+  useRemoveCartItem,
+} from "../../service/cart/useCart";
+
+import type { CartDisplayItem } from "../../service/cart/types";
 
 interface ApiError {
   detail?: string;
 }
 
-interface ApiList<T> {
-  results?: T[];
-}
-
-interface CartData {
-  id: number;
-  user: number | string;
-}
-
-interface CartItem {
-  id: number;
-  cart: number | string;
-  variant: number | string;
-  quantity: number | string;
-}
-
-interface Product {
-  id: number;
-  name: string;
-  price: number | string;
-}
-
-interface Variant {
-  id: number;
-  product: number | string;
-  colour?: string | null;
-  size?: string | null;
-  sku?: string | null;
-}
-
-interface ProductImage {
-  product: number | string;
-  image?: string | null;
-}
-
-interface CartDisplayItem extends CartItem {
-  variantDetails: Variant | null;
-  productDetails: Product | null;
-  image: string;
-}
-
-interface UpdateQuantityVariables {
-  itemId: number;
-  quantity: number;
-}
-
-const getList = <T,>(
-  response: AxiosResponse<T[] | ApiList<T>>,
-): T[] => {
-  const data = response.data;
-
-  return Array.isArray(data) ? data : data.results || [];
-};
-
-const getLoggedInUserId = (): number | null => {
-  try {
-    const token = localStorage.getItem("access");
-
-    if (!token) return null;
-
-    const payload = token.split(".")[1];
-
-    if (!payload) return null;
-
-    const decoded = JSON.parse(
-      atob(payload.replace(/-/g, "+").replace(/_/g, "/")),
-    );
-
-    return Number(decoded.user_id);
-  } catch {
-    return null;
-  }
-};
-
-const getImageUrl = (path?: string | null): string => {
-  if (!path) return "";
-
-  if (path.startsWith("http")) return path;
-
-  return `${API.defaults.baseURL}${path.replace(/^\/+/, "")}`;
-};
-
-const fetchCart = async (): Promise<CartDisplayItem[]> => {
-  const [cartRes, cartItemsRes, productsRes, variantsRes, imagesRes] =
-    await Promise.all([
-      API.get<CartData[] | ApiList<CartData>>("carts/"),
-      API.get<CartItem[] | ApiList<CartItem>>("cart-items/"),
-      API.get<Product[] | ApiList<Product>>("products/"),
-      API.get<Variant[] | ApiList<Variant>>("product-variants/"),
-      API.get<ProductImage[] | ApiList<ProductImage>>("product-images/"),
-    ]);
-
-  const carts = getList(cartRes);
-  const allItems = getList(cartItemsRes);
-  const products = getList(productsRes);
-  const variants = getList(variantsRes);
-  const images = getList(imagesRes);
-
-  const userId = getLoggedInUserId();
-
-  const customerCart =
-    carts.find((cart) => Number(cart.user) === userId) ||
-    (carts.length === 1 ? carts[0] : null);
-
-  if (!customerCart) return [];
-
-  return allItems
-    .filter((item) => Number(item.cart) === Number(customerCart.id))
-    .map((item): CartDisplayItem => {
-      const variant =
-        variants.find(
-          (v) => Number(v.id) === Number(item.variant),
-        ) || null;
-
-      const product =
-        products.find(
-          (p) => Number(p.id) === Number(variant?.product),
-        ) || null;
-
-      const productImage = images.find(
-        (image) => Number(image.product) === Number(product?.id),
-      );
-
-      return {
-        ...item,
-        variantDetails: variant,
-        productDetails: product,
-        image: productImage?.image || "",
-      };
-    })
-    .filter(
-      (item): item is CartDisplayItem =>
-        item.productDetails !== null,
-    );
-};
-
 function Cart() {
-  const queryClient = useQueryClient();
-
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
+  // Fetch cart data.
   const {
     data: cartItems = [],
     isPending: loading,
@@ -179,71 +44,18 @@ function Cart() {
     error: queryError,
     refetch: refreshCart,
     isFetching,
-  } = useQuery({
-    queryKey: ["cart-page"],
-    queryFn: fetchCart,
-  });
+  } = useCartItems();
+
+  // Cart mutations.
+  const updateQuantityMutation = useUpdateCartQuantity();
+  const removeItemMutation = useRemoveCartItem();
 
   const error = isError
     ? (queryError as AxiosError<ApiError>)?.response?.data?.detail ||
-      "Unable to load your cart. Please try again."
+    "Unable to load your cart. Please try again."
     : "";
 
-  const updateQuantityMutation = useMutation({
-    mutationFn: async ({
-      itemId,
-      quantity,
-    }: UpdateQuantityVariables) => {
-      await API.patch(`cart-items/${itemId}/`, { quantity });
-      return { itemId, quantity };
-    },
-
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ["cart-page"],
-      });
-
-      window.dispatchEvent(new Event("cartUpdated"));
-    },
-
-    onError: (err: AxiosError) => {
-      console.error(
-        "Quantity Update Error:",
-        err.response?.data || err,
-      );
-
-      alert("Unable to update quantity. Please try again.");
-    },
-
-    onSettled: () => setUpdatingId(null),
-  });
-
-  const removeItemMutation = useMutation({
-    mutationFn: async (itemId: number) => {
-      await API.delete(`cart-items/${itemId}/`);
-      return itemId;
-    },
-
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({
-        queryKey: ["cart-page"],
-      });
-
-      window.dispatchEvent(new Event("cartUpdated"));
-    },
-
-    onError: (err: AxiosError) => {
-      console.error(
-        "Remove Cart Item Error:",
-        err.response?.data || err,
-      );
-
-      alert("Unable to remove this product.");
-    },
-
-    onSettled: () => setUpdatingId(null),
-  });
-
+  // Update quantity.
   const updateQuantity = (
     item: CartDisplayItem,
     newQuantity: number,
@@ -258,12 +70,28 @@ function Cart() {
 
     setUpdatingId(item.id);
 
-    updateQuantityMutation.mutate({
-      itemId: item.id,
-      quantity: newQuantity,
-    });
+    updateQuantityMutation.mutate(
+      {
+        itemId: item.id,
+        quantity: newQuantity,
+      },
+      {
+        onError: (err) => {
+          const axiosError = err as AxiosError;
+
+          console.error(
+            "Quantity Update Error:",
+            axiosError.response?.data || err,
+          );
+
+          alert("Unable to update quantity. Please try again.");
+        },
+        onSettled: () => setUpdatingId(null),
+      },
+    );
   };
 
+  // Remove item from cart.
   const removeItem = (itemId: number) => {
     if (
       updateQuantityMutation.isPending ||
@@ -273,14 +101,28 @@ function Cart() {
     }
 
     setUpdatingId(itemId);
-    removeItemMutation.mutate(itemId);
+
+    removeItemMutation.mutate(itemId, {
+      onError: (err) => {
+        const axiosError = err as AxiosError;
+
+        console.error(
+          "Remove Cart Item Error:",
+          axiosError.response?.data || err,
+        );
+
+        alert("Unable to remove this product.");
+      },
+      onSettled: () => setUpdatingId(null),
+    });
   };
 
+  // Cart calculations.
   const subtotal = cartItems.reduce(
     (total, item) =>
       total +
       Number(item.productDetails?.price || 0) *
-        Number(item.quantity || 0),
+      Number(item.quantity || 0),
     0,
   );
 
@@ -289,6 +131,7 @@ function Cart() {
     0,
   );
 
+  // Loading screen.
   if (loading) {
     return (
       <div className="min-h-screen bg-[#f8faf8]">
@@ -320,6 +163,7 @@ function Cart() {
       <Navbar />
       <PageBanner />
 
+      {/* Hero Section */}
       <section className="bg-[#10261f]">
         <div className="mx-auto max-w-7xl px-6 py-12 md:px-12 md:py-16 lg:px-20">
           <p className="text-xs font-semibold uppercase tracking-[0.3em] text-[#b8e3d5]">
@@ -369,6 +213,7 @@ function Cart() {
         </div>
       </section>
 
+      {/* Main Cart */}
       <main className="mx-auto max-w-7xl px-6 py-12 md:px-12 lg:px-20">
         {error && (
           <div className="mb-8 flex flex-col gap-3 rounded-2xl border border-red-100 bg-red-50 p-5 sm:flex-row sm:items-center sm:justify-between">
@@ -390,6 +235,7 @@ function Cart() {
         )}
 
         {!error && cartItems.length === 0 ? (
+          /* Empty Cart */
           <div className="rounded-3xl border border-[#dfe5d6] bg-white px-6 py-20 text-center shadow-sm">
             <div className="mx-auto flex h-24 w-24 items-center justify-center rounded-full bg-[#f4efe4]">
               <ShoppingCart
@@ -445,6 +291,7 @@ function Cart() {
               </div>
 
               <div className="grid grid-cols-1 items-start gap-8 lg:grid-cols-3">
+                {/* Cart Items */}
                 <div className="space-y-5 lg:col-span-2">
                   {cartItems.map((item) => (
                     <div
@@ -452,10 +299,11 @@ function Cart() {
                       className="group rounded-2xl border border-[#e8eee9] bg-white p-4 shadow-sm transition hover:shadow-md sm:p-6"
                     >
                       <div className="flex flex-col gap-5 sm:flex-row">
+                        {/* Product Image */}
                         <div className="relative flex h-52 w-full shrink-0 items-center justify-center overflow-hidden rounded-xl bg-[#f4efe4] sm:h-40 sm:w-40">
                           {item.image ? (
                             <img
-                              src={getImageUrl(item.image)}
+                              src={item.image}
                               alt={item.productDetails!.name}
                               className="h-full w-full object-contain p-5 transition duration-500 group-hover:scale-105"
                             />
@@ -476,6 +324,7 @@ function Cart() {
                           )}
                         </div>
 
+                        {/* Product Details */}
                         <div className="flex min-w-0 flex-1 flex-col">
                           <div className="flex items-start justify-between gap-3">
                             <div>
@@ -512,6 +361,7 @@ function Cart() {
                             SKU: {item.variantDetails?.sku || "N/A"}
                           </p>
 
+                          {/* Quantity and Price */}
                           <div className="mt-auto flex flex-wrap items-end justify-between gap-4 pt-6">
                             <div>
                               <p className="mb-2 text-[10px] font-semibold uppercase tracking-wider text-gray-400">
@@ -584,6 +434,7 @@ function Cart() {
                   </Link>
                 </div>
 
+                {/* Order Summary */}
                 <aside className="lg:sticky lg:top-28">
                   <div className="overflow-hidden rounded-2xl border border-[#dfe5d6] bg-white shadow-sm">
                     <div className="bg-[#10261f] px-7 py-6">
